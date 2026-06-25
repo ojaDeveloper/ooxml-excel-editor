@@ -40,6 +40,7 @@ import { NumberFormatDialogHost } from './number-format-dialog-host'
 import { CommentDialogHost } from './comment-dialog-host'
 import { parseClipboardHtml } from '../edit/clipboard-html'
 import { serializeSnapshot, encodeSnapshot, parseSnapshotHtml, withoutImages, bytesToB64, CLIP_IMAGE_BUDGET_BYTES } from '../edit/clipboard-snapshot'
+import { writeClipboard } from '../edit/clipboard-write'
 import { type PasteBehavior, DEFAULT_PASTE_BEHAVIOR, PASTE_PRESET_VALUES_ONLY } from '../edit/paste-behavior'
 import { LightboxHost } from './lightbox-host'
 import type { CellEditorContext, EditorCommitValue, EditorResolver } from '../edit/editor-context'
@@ -1693,22 +1694,9 @@ export class ViewerController {
     const snap = serializeSnapshot(sheet, wb, range, { withImageBytes: false })
     const clip = encodeSnapshot(dropImages ? withoutImages(snap) : snap)
     const html = `<table data-ooxml-clip="${clip}" border="1" style="border-collapse:collapse">${htmlRows.join('')}</table>`
-    try {
-      // 优先写 text/plain + text/html(粘到 Word/Excel 保留表格与格式)
-      const ClipItem = (window as unknown as { ClipboardItem?: typeof ClipboardItem }).ClipboardItem
-      if (ClipItem && navigator.clipboard?.write) {
-        await navigator.clipboard.write([
-          new ClipItem({
-            'text/plain': new Blob([tsv], { type: 'text/plain' }),
-            'text/html': new Blob([html], { type: 'text/html' }),
-          }),
-        ])
-      } else {
-        await navigator.clipboard.writeText(tsv)
-      }
-    } catch {
-      /* 某些环境无剪贴板权限，静默忽略 */
-    }
+    // 优先写 text/plain + text/html(粘到 Word/Excel 保留表格与格式);
+    // 非 HTTPS / 内网部署下 navigator.clipboard 不可用 → writeClipboard 自动退到 execCommand 兜底。
+    await writeClipboard(tsv, html)
   }
 
   /**
@@ -1740,16 +1728,7 @@ export class ViewerController {
     }
     const tsv = lines.join('\n')
     const html = `<table border="1" style="border-collapse:collapse">${htmlRows.join('')}</table>`
-    try {
-      const ClipItem = (window as unknown as { ClipboardItem?: typeof ClipboardItem }).ClipboardItem
-      if (ClipItem && navigator.clipboard?.write) {
-        await navigator.clipboard.write([new ClipItem({ 'text/plain': new Blob([tsv], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })])
-      } else {
-        await navigator.clipboard.writeText(tsv)
-      }
-    } catch {
-      /* 无剪贴板权限静默忽略 */
-    }
+    await writeClipboard(tsv, html)
   }
 
   /**

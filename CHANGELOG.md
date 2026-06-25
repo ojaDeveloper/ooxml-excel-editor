@@ -2,6 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.15.1] - 2026-06-25
+
+> 修非 HTTPS / 内网 IP 部署下复制静默失败。纯增量,HTTPS / localhost 行为字节级不变、零回归。
+
+### 修复 — 复制兼容非安全上下文(内网 HTTP / 局域网 IP)
+
+- **现象**:在 `http://192.168.x.x:port` 或内网 HTTP 域名访问时,右键菜单「复制」/ Ctrl+C 点了无反应。
+- **根因**:复制(`ViewerController.copySelection` / `copyMultiSelection`)只用 `navigator.clipboard.write` / `writeText`,这俩受浏览器 Secure Context 约束 —— 非 HTTPS 且非 loopback 时 `navigator.clipboard` 为 `undefined`,`else` 分支调用直接抛 `TypeError`,被 `catch` 静默吞掉。内网部署的企业级应用(OKR/ERP/工单,普遍不挂 HTTPS)因此完全用不了复制。
+- **修法**:新增框架无关 helper [`src/core/edit/clipboard-write.ts`](./src/core/edit/clipboard-write.ts) `writeClipboard(tsv, html?)` 双路径 —— ① 安全上下文仍走异步 Clipboard API(`ClipboardItem` 同时写 `text/plain` + `text/html`,**1:1 保真 / 图片 / 格式 / `data-ooxml-clip` 快照全不变**);② 不可用 / 抛异常时退到 `document.execCommand('copy')`,临时 `copy` 监听器照样 `setData` 双 MIME(富表格 + 内嵌快照仍能粘进 Excel/Word/本组件)。`copySelection` / `copyMultiSelection` 两处重复内联块收敛到此 helper。
+- **影响**:HTTPS / localhost 用户走原路径,行为完全一致;内网 HTTP 用户从"复制无效"恢复为可用。纯 core 修复,Vue 3 / React / Vue 2 三壳零改动自动获得。
+- 新增 [`src/core/edit/__tests__/clipboard-write.test.ts`](./src/core/edit/__tests__/clipboard-write.test.ts) 锁回归(安全上下文 / 内网兜底 / 无权限降级 / headless,4 测)。
+
 ## [1.15.0] - 2026-06-15
 
 > 纯 Node(headless)用法闭环 —— 让"解析取数"与"高保真往返编辑"在无浏览器/无 canvas 的 Node 里好用。纯增量,默认行为不变、零回归。
