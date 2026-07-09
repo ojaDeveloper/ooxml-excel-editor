@@ -2,6 +2,19 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.15.2] - 2026-06-25
+
+> 修筛选后复制仍复制整表 —— 对齐 Excel「只复制可见单元格」。纯增量,未筛选时行为字节级不变、零回归。
+
+### 修复 — 筛选后复制只取可见行
+
+- **现象**:自动筛选后 Ctrl+C / 右键复制,粘出来还是整张表(含被筛掉的行),和 Excel 不一致。
+- **根因**:渲染靠 [grid-metrics](./src/core/layout/grid-metrics.ts) 把隐藏行**行高置 0** 跳过,而复制(`ViewerController.copySelection` / `copyMultiSelection`)是纯 `for (row = top..bottom)` 遍历数据模型、**无 `hidden` 判断** —— 两条路径对隐藏行处理不一致,被筛掉的行照抄进剪贴板。
+- **修法**:复制的**三条产物(TSV / HTML / `data-ooxml-clip` 快照)一致跳过被筛掉的行**,仅在筛选激活时生效(复用 [`hasFilters()`](./src/core/viewer/controller.ts))。`serializeSnapshot` 新增可选 `rowVisible` 谓词:跳隐藏行并**压缩重排行号**(cells/merges/images/rowHeights),使内部粘贴还原的行连续、且保住 1:1 图片/格式保真;跨隐藏行的合并块丢弃、锚点落隐藏行的图片跳过。
+- **边界**:未筛选时手动隐藏的行仍复制(对齐 Excel 默认);`rowVisible` 不传时 `serializeSnapshot` 行为完全不变。纯 core 修复,Vue 3 / React / Vue 2 三壳零改动自动获得。
+- **状态栏统计同步修**:`selectionStats`([canvas-renderer.ts](./src/core/render/canvas-renderer.ts))筛选激活时(`filteredCols` 非空)也跳过隐藏行 —— 求和/计数/最值只算可见行,与 Excel 状态栏一致;单选 + Ctrl 多选(`getSelectionStats` 逐区累加)都覆盖。
+- 追加单测:[`clipboard-snapshot.test.ts`](./src/core/edit/__tests__/clipboard-snapshot.test.ts) 4 测(跳过+压缩 / 不传谓词不变 / 合并丢弃 / 图片跳过)+ [`selection-stats-filter.test.ts`](./src/core/render/__tests__/selection-stats-filter.test.ts) 1 测(筛选只统计可见行);433 单测全过。
+
 ## [1.15.1] - 2026-06-25
 
 > 修非 HTTPS / 内网 IP 部署下复制静默失败。纯增量,HTTPS / localhost 行为字节级不变、零回归。

@@ -61,16 +61,34 @@ export const CLIP_IMAGE_BUDGET_BYTES = 6 * 1024 * 1024
  * 抓一段区域的完整模型快照(相对坐标)。
  * `withImageBytes=false`:图片只记引用(id / 浮动序号),b64 留空 —— 给"图片字节走可见 `<img>`、
  * 快照只引用"的瘦身传输用(避免图片被双重 base64),粘贴时由 parseSnapshotHtml 从 `<img>` 回填字节。
+ *
+ * `rowVisible`(可选):筛选后"只复制可见单元格"(对齐 Excel)。传入则**跳过谓词判否的行并压缩重排**
+ * —— 保留行按出现顺序重新编号成连续相对行(cells/merges/images/rowHeights 全用压缩后行号),
+ * 使内部粘贴还原出的行与 TSV/HTML、与 Excel 一致(可见、连续)。不传则行为完全不变。
  */
-export function serializeSnapshot(sheet: SheetModel, wb: WorkbookModel, range: MergeRange, opts: { withImageBytes?: boolean } = {}): ClipSnapshot {
+export function serializeSnapshot(
+  sheet: SheetModel,
+  wb: WorkbookModel,
+  range: MergeRange,
+  opts: { withImageBytes?: boolean; rowVisible?: (absRow: number) => boolean } = {},
+): ClipSnapshot {
   const withBytes = opts.withImageBytes !== false
-  const rows = range.bottom - range.top + 1
   const cols = range.right - range.left + 1
+  // 保留行列表 + 绝对行→压缩后相对行 映射(无 rowVisible ⇒ 全保留,relOf 即 ar-range.top,行为不变)
+  const keep: number[] = []
+  const relOf = new Map<number, number>()
+  for (let ar = range.top; ar <= range.bottom; ar++) {
+    if (opts.rowVisible && !opts.rowVisible(ar)) continue
+    relOf.set(ar, keep.length)
+    keep.push(ar)
+  }
+  const rows = keep.length
   const cells: ClipCell[] = []
   const usedCellImageIds = new Set<string>()
-  for (let r = 0; r < rows; r++) {
+  for (const ar of keep) {
+    const r = relOf.get(ar)!
     for (let c = 0; c < cols; c++) {
-      const cell = sheet.cells.get(cellKey(range.top + r, range.left + c))
+      const cell = sheet.cells.get(cellKey(ar, range.left + c))
       if (!cell) continue
       const style = sheet.styles[cell.styleId] ?? sheet.styles[0] ?? makeDefaultStyle()
       const cc: ClipCell = {
@@ -90,17 +108,21 @@ export function serializeSnapshot(sheet: SheetModel, wb: WorkbookModel, range: M
   }
   const merges: MergeRange[] = []
   for (const m of sheet.merges) {
-    if (m.top >= range.top && m.left >= range.left && m.bottom <= range.bottom && m.right <= range.right) {
-      merges.push({ top: m.top - range.top, left: m.left - range.left, bottom: m.bottom - range.top, right: m.right - range.left })
-    }
+    if (m.top < range.top || m.left < range.left || m.bottom > range.bottom || m.right > range.right) continue
+    // 合并块跨隐藏行会错位 → 仅当每行都可见才保留(全可见 ⇒ relOf 连续)
+    let allVisible = true
+    for (let rr = m.top; rr <= m.bottom; rr++) if (!relOf.has(rr)) { allVisible = false; break }
+    if (!allVisible) continue
+    merges.push({ top: relOf.get(m.top)!, left: m.left - range.left, bottom: relOf.get(m.bottom)!, right: m.right - range.left })
   }
   const images: ClipImage[] = []
   for (const im of sheet.images) {
     if (im.from.row < range.top || im.from.row > range.bottom || im.from.col < range.left || im.from.col > range.right) continue
+    if (!relOf.has(im.from.row)) continue // 锚点行被筛掉 → 跳过
     if (!im.bytes || !im.mime) continue // blob-only 无字节的图无法序列化(跟导出一致,跳过)
     images.push({
-      from: { col: im.from.col - range.left, row: im.from.row - range.top, colOffEmu: im.from.colOffEmu, rowOffEmu: im.from.rowOffEmu },
-      to: im.to ? { col: im.to.col - range.left, row: im.to.row - range.top, colOffEmu: im.to.colOffEmu, rowOffEmu: im.to.rowOffEmu } : undefined,
+      from: { col: im.from.col - range.left, row: relOf.get(im.from.row)!, colOffEmu: im.from.colOffEmu, rowOffEmu: im.from.rowOffEmu },
+      to: im.to ? { col: im.to.col - range.left, row: relOf.get(im.to.row) ?? (im.to.row - range.top), colOffEmu: im.to.colOffEmu, rowOffEmu: im.to.rowOffEmu } : undefined,
       extWidthEmu: im.extWidthEmu,
       extHeightEmu: im.extHeightEmu,
       editAs: im.editAs,
@@ -114,9 +136,9 @@ export function serializeSnapshot(sheet: SheetModel, wb: WorkbookModel, range: M
     if (ci?.bytes && ci.mime) cellImages.push({ id, mime: ci.mime, b64: withBytes ? bytesToB64(ci.bytes) : '' })
   }
   const rowHeights: ClipDim[] = []
-  for (let r = 0; r < rows; r++) {
-    const info = sheet.rows.get(range.top + r)
-    if (info) rowHeights.push({ i: r, height: info.height, hidden: info.hidden || undefined, custom: info.customHeight || undefined })
+  for (const ar of keep) {
+    const info = sheet.rows.get(ar)
+    if (info) rowHeights.push({ i: relOf.get(ar)!, height: info.height, hidden: info.hidden || undefined, custom: info.customHeight || undefined })
   }
   const colWidths: ClipDim[] = []
   for (let c = 0; c < cols; c++) {

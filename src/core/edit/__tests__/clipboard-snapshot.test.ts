@@ -170,3 +170,56 @@ describe('clipboard 1:1 保真快照', () => {
     expect(decodeSnapshot(null)).toBeNull()
   })
 })
+
+/**
+ * 筛选后"只复制可见单元格"(对齐 Excel):serializeSnapshot 传 rowVisible 谓词
+ * → 跳过被筛掉的行并**压缩重排**行号,使内部粘贴还原出的行连续(与 TSV/HTML、与 Excel 一致)。
+ */
+describe('serializeSnapshot rowVisible(筛选只复制可见行 + 行号压缩)', () => {
+  /** 4 行 1 列:值 r0..r3;第 1、2 行"被筛掉"(隐藏)。 */
+  function fourRows(): { sheet: SheetModel; wb: WorkbookModel } {
+    const sheet = makeSheet({ name: 'F' })
+    sheet.styles = [makeStyle()]
+    for (let row = 0; row < 4; row++) {
+      sheet.cells.set(cellKey(row, 0), { row, col: 0, type: 'string', raw: `r${row}`, styleId: 0 })
+      sheet.rows.set(row, { height: 20, hidden: row === 1 || row === 2 })
+    }
+    const wb: WorkbookModel = { sheets: [sheet], activeSheet: 0, themeColors: [], date1904: false }
+    return { sheet, wb }
+  }
+
+  it('跳过隐藏行且压缩:4 行留 r0/r3 → rows=2,相对行号连续 0/1', () => {
+    const { sheet, wb } = fourRows()
+    const rowVisible = (ar: number) => !sheet.rows.get(ar)?.hidden
+    const snap = serializeSnapshot(sheet, wb, { top: 0, left: 0, bottom: 3, right: 0 }, { rowVisible })
+    expect(snap.rows).toBe(2)
+    expect(snap.cells.map((c) => [c.r, c.raw])).toEqual([[0, 'r0'], [1, 'r3']]) // r3 压到相对行 1
+    expect(snap.rowHeights.map((d) => d.i).sort()).toEqual([0, 1]) // 行高也用压缩后行号
+  })
+
+  it('不传 rowVisible 时行为不变:隐藏行照样进快照,行号不压缩', () => {
+    const { sheet, wb } = fourRows()
+    const snap = serializeSnapshot(sheet, wb, { top: 0, left: 0, bottom: 3, right: 0 })
+    expect(snap.rows).toBe(4)
+    expect(snap.cells.map((c) => c.raw)).toEqual(['r0', 'r1', 'r2', 'r3'])
+  })
+
+  it('合并块跨隐藏行被丢弃;全可见的合并保留并重映射', () => {
+    const { sheet, wb } = fourRows()
+    sheet.merges = [
+      { top: 1, left: 0, bottom: 2, right: 0 }, // 跨隐藏行 1-2 → 丢弃
+      { top: 0, left: 0, bottom: 0, right: 0 }, // 全可见(单格)→ 保留,重映射到相对 0
+    ]
+    const rowVisible = (ar: number) => !sheet.rows.get(ar)?.hidden
+    const snap = serializeSnapshot(sheet, wb, { top: 0, left: 0, bottom: 3, right: 0 }, { rowVisible })
+    expect(snap.merges).toEqual([{ top: 0, left: 0, bottom: 0, right: 0 }])
+  })
+
+  it('锚点落在隐藏行的图片被跳过', () => {
+    const { sheet, wb } = fourRows()
+    sheet.images = [{ src: '', bytes: new Uint8Array([1, 2]), mime: 'image/png', from: { row: 1, col: 0, colOffEmu: 0, rowOffEmu: 0 } }]
+    const rowVisible = (ar: number) => !sheet.rows.get(ar)?.hidden
+    const snap = serializeSnapshot(sheet, wb, { top: 0, left: 0, bottom: 3, right: 0 }, { rowVisible })
+    expect(snap.images).toHaveLength(0)
+  })
+})

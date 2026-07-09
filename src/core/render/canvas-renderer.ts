@@ -427,9 +427,11 @@ export class CanvasRenderer {
     let sum = 0
     let min = Infinity
     let max = -Infinity
+    const skipHidden = this.filteredCols.size > 0 // 筛选中只统计可见行(对齐 Excel 状态栏 + copySelection)
     for (const cell of this.sheet.cells.values()) {
       if (cell.row < range.top || cell.row > range.bottom || cell.col < range.left || cell.col > range.right) continue
       if (cell.type === 'empty') continue
+      if (skipHidden && this.sheet.rows.get(cell.row)?.hidden) continue
       if (this.cellText(cell.row, cell.col) !== '') count++
       if (typeof cell.raw === 'number') {
         numCount++

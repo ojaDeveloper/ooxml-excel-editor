@@ -1611,6 +1611,9 @@ export class ViewerController {
     const rowEnd = Math.min(s.bottom, s.top + 4999)
     const colEnd = Math.min(s.right, s.left + 255)
     const range = { top: s.top, left: s.left, bottom: rowEnd, right: colEnd }
+    // 筛选中"只复制可见单元格"(对齐 Excel):跳过被筛掉的隐藏行。未筛选则恒真(手动隐藏行仍复制,同 Excel 默认)。
+    const skipHidden = this.hasFilters()
+    const rowVisible = (absRow: number) => !(skipHidden && sheet.rows.get(absRow)?.hidden)
 
     // 合并区(完全落在复制区内):左上格出 colspan/rowspan,其余被覆盖格不出 <td>
     const covered = new Set<string>()
@@ -1623,6 +1626,7 @@ export class ViewerController {
     // 先轻量统计图片总字节(不编码),判断是否超预算 → 降级为"无图 1:1 复制"
     let imageBytes = 0
     for (let row = range.top; row <= range.bottom; row++) {
+      if (!rowVisible(row)) continue
       for (let col = range.left; col <= range.right; col++) {
         const id = sheet.cells.get(cellKey(row, col))?.dispImgId
         const ci = id ? wb.cellImages?.get(id) : undefined
@@ -1630,7 +1634,7 @@ export class ViewerController {
       }
     }
     for (const im of sheet.images) {
-      if (im.from.row >= range.top && im.from.row <= range.bottom && im.from.col >= range.left && im.from.col <= range.right && im.bytes) imageBytes += im.bytes.length
+      if (im.from.row >= range.top && im.from.row <= range.bottom && rowVisible(im.from.row) && im.from.col >= range.left && im.from.col <= range.right && im.bytes) imageBytes += im.bytes.length
     }
     const dropImages = imageBytes > CLIP_IMAGE_BUDGET_BYTES
     if (dropImages) {
@@ -1654,6 +1658,7 @@ export class ViewerController {
         imgAt.set(k, a)
       }
       for (let row = range.top; row <= range.bottom; row++) {
+        if (!rowVisible(row)) continue
         for (let col = range.left; col <= range.right; col++) {
           const id = sheet.cells.get(cellKey(row, col))?.dispImgId
           const ci = id ? wb.cellImages?.get(id) : undefined
@@ -1662,7 +1667,7 @@ export class ViewerController {
       }
       let fi = 0
       for (const im of sheet.images) {
-        if (im.from.row < range.top || im.from.row > range.bottom || im.from.col < range.left || im.from.col > range.right || !im.bytes || !im.mime) continue
+        if (im.from.row < range.top || im.from.row > range.bottom || !rowVisible(im.from.row) || im.from.col < range.left || im.from.col > range.right || !im.bytes || !im.mime) continue
         const w = im.extWidthEmu ? Math.round(emuToPx(im.extWidthEmu)) : colPx(im.from.col)
         const h = im.extHeightEmu ? Math.round(emuToPx(im.extHeightEmu)) : rowPx(im.from.row)
         push(cellKey(im.from.row, im.from.col), `f:${fi}`, `data:${im.mime};base64,${bytesToB64(im.bytes)}`, w, h)
@@ -1673,6 +1678,7 @@ export class ViewerController {
     const lines: string[] = []
     const htmlRows: string[] = []
     for (let row = range.top; row <= range.bottom; row++) {
+      if (!rowVisible(row)) continue // 筛选中跳过被筛掉的行(只复制可见)
       const cells: string[] = []
       const htmlCells: string[] = []
       for (let col = range.left; col <= range.right; col++) {
@@ -1691,7 +1697,7 @@ export class ViewerController {
     const tsv = lines.join('\n')
     // 瘦身快照嵌进 data-ooxml-clip:图片字节不进快照(只引用),由可见 <img> 携带 → 避免双重 base64;
     // 降级时去掉图片。粘贴时本组件读快照 + 回填 <img> 字节做 1:1;外部应用忽略属性,只读可见 table。
-    const snap = serializeSnapshot(sheet, wb, range, { withImageBytes: false })
+    const snap = serializeSnapshot(sheet, wb, range, { withImageBytes: false, rowVisible })
     const clip = encodeSnapshot(dropImages ? withoutImages(snap) : snap)
     const html = `<table data-ooxml-clip="${clip}" border="1" style="border-collapse:collapse">${htmlRows.join('')}</table>`
     // 优先写 text/plain + text/html(粘到 Word/Excel 保留表格与格式);
@@ -1708,12 +1714,14 @@ export class ViewerController {
     const r = this.renderer
     const sheet = this.sheet
     if (!r || !sheet) return
+    const skipHidden = this.hasFilters() // 筛选中只复制可见行(对齐 Excel)
     const lines: string[] = []
     const htmlRows: string[] = []
     for (const rg of this.getSelectionRanges()) {
       const rowEnd = Math.min(rg.bottom, rg.top + 4999)
       const colEnd = Math.min(rg.right, rg.left + 255)
       for (let row = rg.top; row <= rowEnd; row++) {
+        if (skipHidden && sheet.rows.get(row)?.hidden) continue
         const cells: string[] = []
         const htmlCells: string[] = []
         for (let col = rg.left; col <= colEnd; col++) {
