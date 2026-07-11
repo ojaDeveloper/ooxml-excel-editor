@@ -13,8 +13,10 @@ import type {
   Font,
   MergeRange,
   PageSetupModel,
+  ProtectedRange,
   RichTextRun,
   SheetModel,
+  SheetProtection,
   CssColor,
 } from '../model/types'
 import { cellKey, makeDefaultStyle } from '../model/types'
@@ -140,6 +142,10 @@ function buildSheet(ws: ExcelJS.Worksheet, index: number, theme: CssColor[], onR
   // 原生页面设置(导出/打印默认值)
   const pageSetup = parsePageSetup(ws)
 
+  // 工作表保护 + 允许编辑区域(审阅选项卡)
+  const sheetProtection = parseSheetProtection(ws)
+  const protectedRanges = parseProtectedRanges(ws)
+
   const state = (ws as any).state === 'hidden'
     ? 'hidden'
     : (ws as any).state === 'veryHidden'
@@ -170,8 +176,43 @@ function buildSheet(ws: ExcelJS.Worksheet, index: number, theme: CssColor[], onR
     sparklines: [],
     pivotTables: [],
     pageSetup,
+    ...(sheetProtection ? { sheetProtection } : {}),
+    ...(protectedRanges.length ? { protectedRanges } : {}),
     showGridLines,
   }
+}
+
+/** ExcelJS worksheet.sheetProtection → 模型(审阅选项卡「保护工作表」);未保护返 undefined。 */
+export function parseSheetProtection(ws: ExcelJS.Worksheet): SheetProtection | undefined {
+  const sp: any = (ws as any).sheetProtection
+  if (!sp || !sp.sheet) return undefined
+  const allowKeys = ['selectLockedCells', 'selectUnlockedCells', 'formatCells', 'formatColumns', 'formatRows', 'insertColumns', 'insertRows', 'insertHyperlinks', 'deleteColumns', 'deleteRows', 'sort', 'autoFilter', 'pivotTables'] as const
+  const allow: Record<string, boolean> = {}
+  for (const k of allowKeys) if (sp[k] === true) allow[k] = true
+  return { protected: true, raw: { ...sp }, ...(Object.keys(allow).length ? { allow } : {}) }
+}
+
+/** ExcelJS worksheet 上的 protectedRanges(允许编辑区域);ExcelJS 版本可能不暴露 → 返 []。 */
+export function parseProtectedRanges(ws: ExcelJS.Worksheet): ProtectedRange[] {
+  const raw: any[] = (ws as any).protectedRanges || (ws as any).model?.protectedRanges || []
+  const out: ProtectedRange[] = []
+  for (const pr of raw) {
+    const ref: string | undefined = pr.ref || pr.sqref
+    const range = ref ? refToRange(ref) : undefined
+    if (range) out.push({ name: pr.name || '区域', range })
+  }
+  return out
+}
+
+/** "A1:C3" / "A1" → MergeRange(0-based);多段取第一段。非法返 undefined。 */
+function refToRange(ref: string): MergeRange | undefined {
+  const seg = ref.split(/\s+/)[0]
+  const m = /^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/.exec(seg.toUpperCase())
+  if (!m) return undefined
+  const col = (s: string) => { let n = 0; for (const ch of s) n = n * 26 + (ch.charCodeAt(0) - 64); return n - 1 }
+  const l = col(m[1]); const t = parseInt(m[2], 10) - 1
+  const r = m[3] ? col(m[3]) : l; const b = m[4] ? parseInt(m[4], 10) - 1 : t
+  return { top: Math.min(t, b), left: Math.min(l, r), bottom: Math.max(t, b), right: Math.max(l, r) }
 }
 
 /** paperSize 代码 → PageFormat(只映射常见几种,其余省略走默认 a4) */
@@ -426,7 +467,7 @@ function extractStyle(cell: ExcelJS.Cell, theme: CssColor[]): CellStyle {
   const s: any = cell.style || {}
   const align = s.alignment || {}
   const numFmt = s.numFmt || 'General'
-  return {
+  const style: CellStyle = {
     font: toFont(s.font, theme),
     fill: toFill(s.fill, theme),
     borders: toBorders(s.border, theme),
@@ -439,6 +480,12 @@ function extractStyle(cell: ExcelJS.Cell, theme: CssColor[]): CellStyle {
     indent: align.indent || 0,
     numFmt: EXCELJS_BUILTIN_DATE_LOCALE[numFmt] ?? numFmt, // 内置短日期 locale 重映射(见上)
   }
+  // 单元格保护(审阅选项卡「锁定单元格」);只在显式解锁/隐藏时存(默认锁定,省 styleId 数量)
+  const p = s.protection
+  if (p && (p.locked === false || p.hidden === true)) {
+    style.protection = { locked: p.locked !== false, hidden: !!p.hidden }
+  }
+  return style
 }
 
 function toFont(f: any, theme: CssColor[]): Font {

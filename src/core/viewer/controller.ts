@@ -10,7 +10,7 @@
  * onSelectionChange(壳据此 +1 让选区相关计算属性重算)、onCellClick/onCellDblClick/onHyperlink/onFilterButton/onTooltip
  * (交互回调,壳决定 emit / 插件派发 / 策略)。壳不需镜像 contentSize/selection —— 直接读控制器。
  */
-import type { BorderEdge, CellModel, CellStyle, CellStyleOverride, ColumnInfo, ConditionalRule, DataValidationRule, HAlign, ImageAnchor, MergeRange, PageSetupModel, PivotFilterRule, PivotSummary, PivotTableLayout, PivotTableModel, RowInfo, SheetBackground, SheetModel, VAlign, WatermarkModel, WorkbookModel } from '../model/types'
+import type { BorderEdge, CellModel, CellStyle, CellStyleOverride, ColumnInfo, ConditionalRule, DataValidationRule, HAlign, ImageAnchor, MergeRange, PageSetupModel, PivotFilterRule, PivotSummary, PivotTableLayout, PivotTableModel, ProtectedRange, RowInfo, SheetBackground, SheetModel, VAlign, WatermarkModel, WorkbookModel } from '../model/types'
 import { cellKey } from '../model/types'
 import { setCellValue, setImageRect, cloneImageAnchor } from '../model/mutations'
 import { pxToEmu, emuToPx } from '../layout/units'
@@ -18,7 +18,7 @@ import { deleteIntersectsMerge } from '../model/structure'
 import { detectHeaderFreezeRows } from '../model/freeze-header'
 import { anchorRect } from '../overlay/anchor'
 import type { EditConfig } from '../edit/types'
-import { resolveEditable, canEditDimension, normalizeDimTarget } from '../edit/permissions'
+import { resolveEditable, canEditDimension, normalizeDimTarget, isCellLocked } from '../edit/permissions'
 import { cloneWorkbook } from '../model/clone'
 import { EditController, type EditControllerHost, type EditEventName } from '../edit/edit-controller'
 import { builtinFormulaEngineFactory } from '../formula/builtin'
@@ -58,6 +58,9 @@ import { InsertFunctionDialogHost } from './insert-function-dialog-host'
 import { DataValidationDialogHost } from './data-validation-dialog-host'
 import { RemoveDuplicatesDialogHost } from './remove-duplicates-dialog-host'
 import { TextToColumnsDialogHost } from './text-to-columns-dialog-host'
+import { ProtectSheetDialogHost } from './protect-sheet-dialog-host'
+import { ProtectWorkbookDialogHost } from './protect-workbook-dialog-host'
+import { AllowEditRangesDialogHost, type AllowEditRangeRow } from './allow-edit-ranges-dialog-host'
 import { parseFormula } from '../formula/builtin/parse'
 import { evalAst, type RefResolver } from '../formula/builtin/eval'
 import { scalarOf, isErr } from '../formula/builtin/values'
@@ -249,6 +252,9 @@ export class ViewerController {
   private dvDialog = new DataValidationDialogHost()
   private removeDupDialog = new RemoveDuplicatesDialogHost()
   private t2cDialog = new TextToColumnsDialogHost()
+  private protectSheetDialog = new ProtectSheetDialogHost()
+  private protectWbDialog = new ProtectWorkbookDialogHost()
+  private allowRangesDialog = new AllowEditRangesDialogHost()
   private pivotDialog = new PivotDialogHost()
   private pivotPanel = new PivotFieldPanelHost()
   private pasteConfigDialog = new PasteConfigDialogHost()
@@ -420,6 +426,7 @@ export class ViewerController {
       isEditable: (r, c) => this.isCellEditable(r, c), // Phase C 2026-06-08: 让渲染层感知 editable
     })
     this.renderer.showFillHandle = !!this.editCfg.editable // 自动填充柄(1.10.0):editable 才画
+    this.renderer.setShowAllComments(this.showAllCommentsOn) // 审阅「显示批注」态跨切表保留
     this.hooks.onRenderer(this.renderer)
     this.view.zoom = zoom
     this.view.scrollX = 0
@@ -667,6 +674,9 @@ export class ViewerController {
     this.dvDialog.dispose()
     this.removeDupDialog.dispose()
     this.t2cDialog.dispose()
+    this.protectSheetDialog.dispose()
+    this.protectWbDialog.dispose()
+    this.allowRangesDialog.dispose()
     this.pivotDialog.dispose()
     this.pivotPanel.dispose()
     this.pasteConfigDialog.dispose()
@@ -3732,6 +3742,169 @@ export class ViewerController {
     })
     return true
   }
+  // ===== 审阅选项卡:批注导航/显示 + 单元格锁定 + 工作表/工作簿保护(1.16.0)=====
+
+  /** 全表是否有任意批注(工具禁用态用)。 */
+  hasAnyComment(): boolean {
+    if (!this.sheet) return false
+    for (const c of this.sheet.cells.values()) if (c.comment) return true
+    return false
+  }
+  /** 活动格是否有批注(「删除批注」禁用态)。 */
+  activeHasComment(): boolean {
+    const a = this.selActive
+    return !!(a && this.getCellComment(a.row, a.col))
+  }
+  /** 删除活动格批注(审阅「删除批注」)。 */
+  deleteActiveComment(): boolean {
+    const a = this.selActive
+    if (!a) return false
+    return this.setCellComment(a.row, a.col, '')
+  }
+  /** 跳到上一条/下一条批注(审阅「上一条/下一条」);按行列顺序循环,移动选区并滚动可见。 */
+  gotoComment(dir: 1 | -1): boolean {
+    if (!this.sheet) return false
+    const commented: { row: number; col: number }[] = []
+    for (const c of this.sheet.cells.values()) if (c.comment) commented.push({ row: c.row, col: c.col })
+    if (!commented.length) return false
+    commented.sort((a, b) => (a.row - b.row) || (a.col - b.col))
+    const a = this.selActive
+    let idx = -1
+    if (a) idx = commented.findIndex((p) => p.row === a.row && p.col === a.col)
+    let next: { row: number; col: number }
+    if (idx < 0) next = dir > 0 ? commented[0] : commented[commented.length - 1]
+    else next = commented[(idx + dir + commented.length) % commented.length]
+    this.selectCell(next.row, next.col)
+    return true
+  }
+  /** 切换「显示批注」常驻小黄框(审阅「显示」)。 */
+  toggleShowAllComments(): boolean {
+    this.showAllCommentsOn = !this.showAllCommentsOn
+    this.renderer?.setShowAllComments(this.showAllCommentsOn)
+    this.render()
+    this.hooks.onSelectionChange() // 工具栏 active 态刷新
+    return this.showAllCommentsOn
+  }
+  isShowAllComments(): boolean { return this.showAllCommentsOn }
+  private showAllCommentsOn = false
+
+  // ---- 单元格锁定(审阅「锁定单元格」)----
+  /** 选区(或活动格)是否全部锁定(工具 active 态:缺省锁定 → 未显式解锁即锁定)。 */
+  isSelectionLocked(): boolean {
+    const sel = this.selectionOrActive()
+    const sheet = this.sheet
+    if (!sel || !sheet) return true
+    for (let r = sel.top; r <= sel.bottom; r++)
+      for (let c = sel.left; c <= sel.right; c++)
+        if (isCellLocked(sheet, r, c) === false) return false
+    return true
+  }
+  /** 切换选区锁定态(全锁 → 解锁;否则 → 全锁)。需 editable。单次撤销。 */
+  toggleCellLock(): boolean {
+    const sel = this.selectionOrActive()
+    if (!this.editCfg.editable || !sel) return false
+    const lock = !this.isSelectionLocked()
+    const ok = this.edit.setCellsLocked(sel, lock)
+    if (ok) { this.render(); this.hooks.onSelectionChange() }
+    return ok
+  }
+
+  // ---- 工作表保护(审阅「保护工作表」)----
+  isSheetProtected(): boolean { return !!this.sheet?.sheetProtection?.protected }
+  /** 打开保护/撤销工作表对话框(已保护 → 撤销流程;否则 → 保护对话框)。需 editable。 */
+  openProtectSheetDialog(): boolean {
+    if (!this.editCfg.editable || !this.sheet) return false
+    const prot = this.sheet.sheetProtection
+    if (prot?.protected) {
+      this.protectSheetDialog.show({
+        mode: 'unprotect',
+        hasPassword: !!prot.password,
+        onUnprotect: (typed) => {
+          if (prot.password && typed !== prot.password) { this.validationPrompt.showError('warning', '密码不正确,无法撤销保护。'); return }
+          this.edit.setSheetProtection(null)
+          this.render()
+        },
+      })
+    } else {
+      this.protectSheetDialog.show({
+        mode: 'protect',
+        onApply: ({ password, allow }) => {
+          this.edit.setSheetProtection({ protected: true, ...(password ? { password } : {}), allow })
+          this.render()
+        },
+      })
+    }
+    return true
+  }
+
+  // ---- 允许编辑区域(审阅「允许编辑区域」)----
+  /** 打开允许编辑区域对话框。需 editable。 */
+  openAllowEditRangesDialog(): boolean {
+    if (!this.editCfg.editable || !this.sheet) return false
+    const rows: AllowEditRangeRow[] = (this.sheet.protectedRanges ?? []).map((pr) => ({ name: pr.name, ref: this.rangeToRef(pr.range), ...(pr.password ? { password: pr.password } : {}) }))
+    const sel = this.selectionOrActive() ?? { top: 0, left: 0, bottom: 0, right: 0 }
+    this.allowRangesDialog.show({
+      ranges: rows,
+      defaultRef: this.rangeToRef(sel),
+      onApply: (list) => {
+        const ranges: ProtectedRange[] = []
+        for (const r of list) {
+          const range = this.refToRange(r.ref)
+          if (range) ranges.push({ name: r.name, range, ...(r.password ? { password: r.password } : {}) })
+        }
+        this.edit.setProtectedRanges(ranges)
+        this.render()
+      },
+    })
+    return true
+  }
+  /** MergeRange → "A1:C3"。 */
+  private rangeToRef(r: MergeRange): string {
+    return r.top === r.bottom && r.left === r.right ? `${colLabel(r.left)}${r.top + 1}` : `${colLabel(r.left)}${r.top + 1}:${colLabel(r.right)}${r.bottom + 1}`
+  }
+  /** "A1:C3"/"A1" → MergeRange(0-based);非法返 null。 */
+  private refToRange(ref: string): MergeRange | null {
+    const seg = ref.trim().split(/\s+/)[0]
+    const m = /^([A-Za-z]+)(\d+)(?::([A-Za-z]+)(\d+))?$/.exec(seg)
+    if (!m) return null
+    const col = (s: string) => { let n = 0; for (const ch of s.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64); return n - 1 }
+    const l = col(m[1]); const t = parseInt(m[2], 10) - 1
+    const r = m[3] ? col(m[3]) : l; const b = m[4] ? parseInt(m[4], 10) - 1 : t
+    return { top: Math.min(t, b), left: Math.min(l, r), bottom: Math.max(t, b), right: Math.max(l, r) }
+  }
+
+  // ---- 工作簿保护(审阅「保护工作簿」)----
+  isWorkbookProtected(): boolean { return !!this.workbook?.protection?.lockStructure }
+  /** 打开保护/撤销工作簿对话框。需 editable。 */
+  openProtectWorkbookDialog(): boolean {
+    if (!this.editCfg.editable || !this.workbook) return false
+    const prot = this.workbook.protection
+    if (prot?.lockStructure || prot?.lockWindows) {
+      this.protectWbDialog.show({
+        mode: 'unprotect',
+        hasPassword: !!prot.password,
+        onUnprotect: (typed) => {
+          if (prot.password && typed !== prot.password) { this.validationPrompt.showError('warning', '密码不正确,无法撤销保护。'); return }
+          this.edit.setWorkbookProtection(null)
+          this.render()
+        },
+      })
+    } else {
+      this.protectWbDialog.show({
+        mode: 'protect',
+        onApply: ({ lockStructure, password }) => {
+          this.edit.setWorkbookProtection({ lockStructure, ...(password ? { password } : {}) })
+          this.render()
+        },
+      })
+    }
+    return true
+  }
+  /** 共享工作簿(审阅「共享工作簿」)—— 该特性已被 Excel/WPS 官方弃用,占位提示不实现。 */
+  shareWorkbookNotice(): void {
+    this.validationPrompt.showError('information', '「共享工作簿」是已被官方弃用的旧特性,本组件不提供该能力。')
+  }
+
   /** 隐藏/显示选区所在行(WPS 行和列 ▾)。非撤销(可再"显示"还原)。 */
   setSelectionRowsHidden(hidden: boolean): boolean {
     const sel = this.getSelection()

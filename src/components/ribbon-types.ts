@@ -207,6 +207,16 @@ export const TOOL_CATALOG: ToolMeta[] = [
   { id: 'text-to-columns', label: '分列', icon: 'text-to-columns', group: '数据', size: 'large', requires: 'editable' },
   // —— 审阅 ——
   { id: 'comment', label: '批注', icon: 'comment', group: '审阅', size: 'large', requires: 'editable' },
+  { id: 'comment-new', label: '新建批注', icon: 'comment-new', group: '审阅', size: 'large', requires: 'editable' },
+  { id: 'comment-delete', label: '删除批注', icon: 'comment-delete', group: '审阅', size: 'large', requires: 'editable' },
+  { id: 'comment-prev', label: '上一条', icon: 'comment-prev', group: '审阅', size: 'small' },
+  { id: 'comment-next', label: '下一条', icon: 'comment-next', group: '审阅', size: 'small' },
+  { id: 'comment-show', label: '显示', icon: 'comment-show', group: '审阅', size: 'small' },
+  { id: 'cell-lock', label: '锁定单元格', icon: 'cell-lock', group: '审阅', size: 'large', requires: 'editable' },
+  { id: 'allow-edit-ranges', label: '允许编辑区域', icon: 'allow-edit-ranges', group: '审阅', size: 'large', requires: 'editable' },
+  { id: 'protect-sheet', label: '保护工作表', icon: 'protect-sheet', group: '审阅', size: 'large', requires: 'editable' },
+  { id: 'protect-workbook', label: '保护工作簿', icon: 'protect-workbook', group: '审阅', size: 'large', requires: 'editable' },
+  { id: 'share-workbook', label: '共享工作簿', icon: 'share-workbook', group: '审阅', size: 'large' },
   // —— 视图 ——
   { id: 'zoom', label: '缩放', icon: 'zoom', group: '视图', size: 'small' },
   { id: 'template', label: '模板', icon: 'template', group: '视图', size: 'small' },
@@ -270,8 +280,8 @@ export const DEFAULT_RIBBON: RibbonConfig = {
       { id: 'datatools', name: '数据工具', tools: ['remove-duplicates', 'data-validation', 'dropdown-list', '/', 'text-to-columns', 'fill'] },
     ] },
     { id: 'review', name: '审阅', editable: true, groups: [
-      { id: 'rev', name: '批注', tools: ['comment'] },
-      { id: 'revfind', name: '查找', tools: ['find'] },
+      { id: 'rev', name: '批注', tools: ['comment-new', 'comment-delete', 'comment-prev', 'comment-next', '/', 'comment-show'] },
+      { id: 'protect', name: '保护', tools: ['cell-lock', '/', 'allow-edit-ranges', 'protect-sheet', 'protect-workbook', 'share-workbook'] },
     ] },
     { id: 'view', name: '视图', editable: true, groups: [
       { id: 'window', name: '窗口', tools: ['freeze'] },

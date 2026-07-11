@@ -113,6 +113,26 @@ export const TOOLBAR_ICONS: Record<string, string> = {
   'decimal-dec': '<circle cx="4" cy="18" r="1.2" fill="currentColor" stroke="none"/><line x1="8" y1="12" x2="8" y2="20"/><path d="M6 18l2 2 2-2"/><circle cx="14" cy="18" r="1.2" fill="currentColor" stroke="none"/>',
   // 批注(对话气泡)
   comment: '<path d="M4 5h16v11H10l-4 4v-4H4z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="12.5" x2="13" y2="12.5"/>',
+  // 新建批注(气泡 + 加号)
+  'comment-new': '<path d="M3 5h13v9H8l-3 3v-3H3z"/><path d="M19 3v6M22 6h-6"/>',
+  // 删除批注(气泡 + 叉)
+  'comment-delete': '<path d="M3 5h13v9H8l-3 3v-3H3z"/><path d="M18 4l4 4m0-4l-4 4"/>',
+  // 上一条(气泡 + 左箭头)
+  'comment-prev': '<path d="M5 5h14v9h-8l-4 4v-4H5z"/><path d="M14 9.5H9m2.5-2.5L9 9.5l2.5 2.5"/>',
+  // 下一条(气泡 + 右箭头)
+  'comment-next': '<path d="M5 5h14v9h-8l-4 4v-4H5z"/><path d="M9 9.5h5M11.5 7l2.5 2.5-2.5 2.5"/>',
+  // 显示批注(气泡 + 眼睛)
+  'comment-show': '<path d="M4 4h16v10H9l-4 4v-4H4z"/><path d="M6 8.5s2-2.5 6-2.5 6 2.5 6 2.5-2 2.5-6 2.5-6-2.5-6-2.5z"/><circle cx="12" cy="8.5" r="1"/>',
+  // 锁定单元格(格 + 挂锁)
+  'cell-lock': '<rect x="3" y="4" width="18" height="16" rx="1.5"/><rect x="9" y="12" width="6" height="5" rx="0.6"/><path d="M10.2 12v-1.6a1.8 1.8 0 0 1 3.6 0V12"/>',
+  // 允许编辑区域(格 + 铅笔)
+  'allow-edit-ranges': '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M8 15l1-3 6-6 2 2-6 6z"/><path d="M14 8l2 2"/>',
+  // 保护工作表(盾 + 表格)
+  'protect-sheet': '<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M8.5 11.5l2.5 2.5 4.5-4.5"/>',
+  // 保护工作簿(盾 + 书页)
+  'protect-workbook': '<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 8h6M9 11h6M9 14h4"/>',
+  // 共享工作簿(三点连线)
+  'share-workbook': '<circle cx="6" cy="12" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M8 11l8-4M8 13l8 4"/>',
   // 填充(向下箭头 + 底条)
   fill: '<line x1="12" y1="3" x2="12" y2="13"/><path d="M8 9l4 4 4-4"/><rect x="4" y="17" width="16" height="3" rx="1"/>',
   // 快速填充(闪电)

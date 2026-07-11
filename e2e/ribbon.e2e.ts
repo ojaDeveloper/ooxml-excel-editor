@@ -660,6 +660,69 @@ test.describe('WPS 式选项卡 Ribbon(工具板块 · 分组面板)', () => {
     await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.getCellValue(13, 0))).toBe('uniq')
   })
 
+  test('审阅组:新建批注 + 显示批注 toggle + 保护工作表(锁定格变只读)', async ({ page }) => {
+    await page.setViewportSize({ width: 1680, height: 860 })
+    await loadSample(page)
+    await page.getByRole('checkbox', { name: 'Ribbon' }).check()
+    await page.getByRole('checkbox', { name: '编辑模式' }).check()
+    await page.locator('.ribbon-tabs').getByRole('tab', { name: '审阅' }).click()
+    const panel = page.locator('.ribbon-panel')
+
+    // 新建批注:选 (5,1) → 新建批注 → 输入 → 确定 → 该格有批注
+    await page.evaluate(() => (window as any).__excelViewer.setSelection({ top: 5, left: 1, bottom: 5, right: 1 }))
+    await page.waitForTimeout(120)
+    await panel.locator('.rb-btn').filter({ hasText: '新建批注' }).click()
+    const cmt = page.locator('.ooxml-comment-card')
+    await expect(cmt).toBeVisible()
+    await cmt.locator('[data-text]').fill('请复核')
+    await cmt.locator('[data-ok]').click()
+    await expect(cmt).toBeHidden()
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.getCellComment(5, 1))).toContain('请复核')
+
+    // 显示批注:小图标按钮(用 title 定位)→ toggle active
+    await panel.locator('.rb-btn[title*="显示"]').first().click()
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.isShowAllComments())).toBe(true)
+
+    // 保护工作表:确定(无密码)→ 已保护 → 默认锁定格变只读
+    await panel.locator('.rb-btn').filter({ hasText: '保护工作表' }).click()
+    const ps = page.locator('.ooxml-protectsheet-card')
+    await expect(ps).toBeVisible()
+    await ps.locator('[data-ok]').click()
+    await expect(ps).toBeHidden()
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.isSheetProtected())).toBe(true)
+    expect(await page.evaluate(() => (window as any).__excelViewer.isCellEditable(3, 3))).toBe(false)
+
+    // 撤销保护(再点 → unprotect 无密码直接确定)→ 恢复可编辑
+    await panel.locator('.rb-btn').filter({ hasText: '保护工作表' }).click()
+    const un = page.locator('.ooxml-protectsheet-card')
+    await expect(un).toBeVisible()
+    await un.locator('[data-ok]').click()
+    await expect(un).toBeHidden()
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.isSheetProtected())).toBe(false)
+  })
+
+  test('审阅组:锁定单元格 toggle + 保护工作簿', async ({ page }) => {
+    await page.setViewportSize({ width: 1680, height: 860 })
+    await loadSample(page)
+    await page.getByRole('checkbox', { name: 'Ribbon' }).check()
+    await page.getByRole('checkbox', { name: '编辑模式' }).check()
+    await page.locator('.ribbon-tabs').getByRole('tab', { name: '审阅' }).click()
+    const panel = page.locator('.ribbon-panel')
+
+    // 锁定单元格:默认锁定 → 点一次解锁
+    await page.evaluate(() => (window as any).__excelViewer.setSelection({ top: 2, left: 2, bottom: 2, right: 2 }))
+    await page.waitForTimeout(120)
+    expect(await page.evaluate(() => (window as any).__excelViewer.isSelectionLocked())).toBe(true)
+    await panel.locator('.rb-btn').filter({ hasText: '锁定单元格' }).click()
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.isSelectionLocked())).toBe(false)
+
+    // 保护工作簿:勾结构 → 确定 → 已保护(该对话框无 class,用 data-struct 定位)
+    await panel.locator('.rb-btn').filter({ hasText: '保护工作簿' }).click()
+    await expect(page.locator('[data-struct]')).toBeVisible()
+    await page.locator('[data-ok]').click()
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.isWorkbookProtected())).toBe(true)
+  })
+
   test('公式组:插入函数对话框(选函数→逐参→实时预览→插入)+ 计算选项手动/重算', async ({ page }) => {
     await page.setViewportSize({ width: 1680, height: 860 })
     await loadSample(page)

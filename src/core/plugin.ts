@@ -300,6 +300,35 @@ export interface ViewerApi {
   openRemoveDuplicatesDialog(): boolean
   /** 打开文本分列对话框(按分隔符拆当前选区单列)。需 editable。 */
   openTextToColumnsDialog(): boolean
+  // ---- 审阅选项卡(1.16.0)----
+  /** 全表是否有任意批注(工具禁用态)。 */
+  hasAnyComment(): boolean
+  /** 活动格是否有批注(「删除批注」禁用态)。 */
+  activeHasComment(): boolean
+  /** 删除活动格批注。 */
+  deleteActiveComment(): boolean
+  /** 跳到上一条(-1)/下一条(1)批注,循环。 */
+  gotoComment(dir: 1 | -1): boolean
+  /** 切换「显示批注」常驻小黄框;返回切换后是否开启。 */
+  toggleShowAllComments(): boolean
+  /** 「显示批注」是否开启(工具 active 态)。 */
+  isShowAllComments(): boolean
+  /** 选区(或活动格)是否全部锁定(「锁定单元格」active 态;缺省锁定)。 */
+  isSelectionLocked(): boolean
+  /** 切换选区锁定态(仅在保护工作表时影响可编辑性)。需 editable;单次撤销。 */
+  toggleCellLock(): boolean
+  /** 当前工作表是否已保护。 */
+  isSheetProtected(): boolean
+  /** 打开保护/撤销工作表对话框(已保护→撤销;否则→保护)。需 editable。 */
+  openProtectSheetDialog(): boolean
+  /** 打开允许编辑区域对话框。需 editable。 */
+  openAllowEditRangesDialog(): boolean
+  /** 工作簿结构是否已保护。 */
+  isWorkbookProtected(): boolean
+  /** 打开保护/撤销工作簿对话框。需 editable。 */
+  openProtectWorkbookDialog(): boolean
+  /** 共享工作簿(已被官方弃用)→ 提示占位,不实现。 */
+  shareWorkbookNotice(): void
   /** 剪切(复制 + 清内容)。 */
   cutSelection(): Promise<boolean>
   /** 清除选区格式(不删值)。 */

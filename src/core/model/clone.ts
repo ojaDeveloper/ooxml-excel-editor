@@ -24,6 +24,12 @@ function cloneSheet(s: SheetModel): SheetModel {
     images: s.images.map(cloneImageAnchor), // 新锚点对象、共享 bytes(不可变)
     dimension: { ...s.dimension },
     freeze: { ...s.freeze },
+    // 保护(审阅选项卡):显式列出这两键(即便 undefined),让 restoreWorkbookInto 的 Object.assign
+    // 能在 undo「已保护 → 未保护」时清掉 live 上的键(缺键 spread 不产生键 → 无法清除)
+    sheetProtection: s.sheetProtection
+      ? { ...s.sheetProtection, allow: s.sheetProtection.allow ? { ...s.sheetProtection.allow } : undefined, raw: s.sheetProtection.raw }
+      : undefined,
+    protectedRanges: s.protectedRanges ? s.protectedRanges.map((pr) => ({ ...pr, range: { ...pr.range } })) : undefined,
     styles: s.styles.slice(), // 新数组(防 internStyle 追加污染快照);style 对象共享(编辑不原地改)
     pivotTables: (s.pivotTables ?? []).map((p) => ({
       ...p,
@@ -51,6 +57,8 @@ export function cloneWorkbook(wb: WorkbookModel): WorkbookModel {
     themeColors: wb.themeColors.slice(),
     // WPS 内嵌图登记表:新 Map(防转换增删污染快照),CellImage 不可变 → 按引用共享
     cellImages: wb.cellImages ? new Map(wb.cellImages) : undefined,
+    // 工作簿保护(审阅选项卡):新对象供 undo 独立还原(缺省 undefined)
+    protection: wb.protection ? { ...wb.protection } : undefined,
   }
 }
 
@@ -69,4 +77,5 @@ export function restoreWorkbookInto(live: WorkbookModel, snap: WorkbookModel): v
   live.date1904 = fresh.date1904
   live.themeColors = fresh.themeColors
   live.cellImages = fresh.cellImages // 转换 undo/redo 要还原登记表
+  live.protection = fresh.protection // 工作簿保护 undo/redo 还原
 }

@@ -104,6 +104,37 @@ describe('xlsx-writer 往返(从模型重建 → 重解析,值/样式/合并/几
     expect(ps?.printHeadings, '打印行号列标往返').toBe(true)
   })
 
+  it('审阅往返:单元格锁定 + 工作表保护导出后重解析存活', async () => {
+    const wb = workbook()
+    // A1 解锁(styleId 指向新解锁样式);工作表保护开启
+    wb.sheets[0].styles.push(style({ protection: { locked: false } }))
+    const unlockedId = wb.sheets[0].styles.length - 1
+    wb.sheets[0].cells.set(cellKey(0, 0), { row: 0, col: 0, type: 'number', raw: 42, styleId: unlockedId } as never)
+    wb.sheets[0].sheetProtection = { protected: true, allow: { selectLockedCells: true, sort: true } }
+    const buf = await (await workbookToXlsxBlob(wb)).arrayBuffer()
+    const re = await parseWorkbook(buf)
+    const s = re.sheets[0]
+    // 工作表保护往返
+    expect(s.sheetProtection?.protected, '工作表保护往返').toBe(true)
+    // 单元格解锁往返(A1 未锁,其它默认锁定)
+    const a1 = s.cells.get(cellKey(0, 0))!
+    expect(s.styles[a1.styleId].protection?.locked, 'A1 解锁往返').toBe(false)
+    const b1 = s.cells.get(cellKey(0, 1))
+    // B1 用默认锁定样式(无 protection 字段 = 锁定)
+    expect(b1 ? s.styles[b1.styleId].protection?.locked !== false : true).toBe(true)
+  })
+
+  it('审阅往返:工作簿保护(lockStructure)zip 回注进 workbook.xml', async () => {
+    const { unzipSync, strFromU8 } = await import('fflate')
+    const wb = workbook()
+    wb.protection = { lockStructure: true }
+    const bytes = new Uint8Array(await (await workbookToXlsxBlob(wb)).arrayBuffer())
+    const files = unzipSync(bytes)
+    const xml = strFromU8(files['xl/workbook.xml'])
+    expect(xml).toContain('<workbookProtection')
+    expect(xml).toContain('lockStructure="1"')
+  })
+
   it('富文本往返:每段字体(颜色/粗体)不丢', async () => {
     const wb = workbook()
     wb.sheets[0].cells.set(cellKey(1, 1), {

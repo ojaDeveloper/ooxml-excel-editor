@@ -83,6 +83,13 @@ export interface CellStyle {
   indent: number
   /** 数字格式代码字符串(已从 numFmtId 解析为 code) */
   numFmt: string
+  /**
+   * 单元格保护(审阅选项卡「锁定单元格」;1.16.0)。
+   * `locked` 缺省视为 true(Excel/WPS 默认所有格锁定),仅在「保护工作表」开启时才生效(锁定格变只读)。
+   * `hidden` = 保护时隐藏公式栏里的公式(渲染不特殊处理,仅导出往返)。
+   * 只在显式解锁(locked:false)/显式隐藏时才有此字段 —— 保持 styleId dedup 稳定(见 internStyle JSON 对比)。
+   */
+  protection?: { locked?: boolean; hidden?: boolean }
 }
 
 /** 单元格的逻辑值类型 */
@@ -273,6 +280,61 @@ export interface DataValidationRule {
   prompt?: string
 }
 
+/**
+ * 工作表保护(审阅选项卡「保护工作表」;1.16.0)。开启后锁定格(CellStyle.protection.locked!==false)变只读,
+ * 「允许编辑区域」(protectedRanges)内的格例外。`allow` 各项 = 保护时用户**仍可**做的操作(语义:true=允许)。
+ */
+export interface SheetProtection {
+  /** 保护是否开启。 */
+  protected: boolean
+  /**
+   * 明文密码(app 内保护时用户输入,解除保护校验用;导出经 ExcelJS 转 OOXML SHA-512 hash)。
+   * 仅存在内存模型中,不写入任何旁路文件。空串/缺省 = 无密码保护。
+   */
+  password?: string
+  /** 允许项(WPS「保护工作表」对话框勾选;true=保护时仍允许)。缺省全 false(全禁)。 */
+  allow?: SheetProtectionAllow
+  /**
+   * 导出/解析往返:原件的 ExcelJS sheetProtection 模型(含 hashValue/saltValue/algorithmName/spinCount)。
+   * 解析时存原件;app 内新建/改后置空,导出按 password + allow 重建。渲染/拦截不读它。
+   */
+  raw?: Record<string, unknown>
+}
+export interface SheetProtectionAllow {
+  selectLockedCells?: boolean
+  selectUnlockedCells?: boolean
+  formatCells?: boolean
+  formatColumns?: boolean
+  formatRows?: boolean
+  insertColumns?: boolean
+  insertRows?: boolean
+  insertHyperlinks?: boolean
+  deleteColumns?: boolean
+  deleteRows?: boolean
+  sort?: boolean
+  autoFilter?: boolean
+  pivotTables?: boolean
+}
+
+/** 允许编辑区域(审阅选项卡「允许编辑区域」;1.16.0)。保护工作表时,这些区域内的格仍可编辑。 */
+export interface ProtectedRange {
+  /** 区域名(WPS 标题;导出 protectedRange@name)。 */
+  name: string
+  range: MergeRange
+  /** 该区域自身密码(可选;app 内简化不逐区二次校验,列出即放行)。 */
+  password?: string
+}
+
+/** 工作簿保护(审阅选项卡「保护工作簿」;1.16.0)。lockStructure 禁增删/移动/重命名工作表。 */
+export interface WorkbookProtection {
+  lockStructure?: boolean
+  lockWindows?: boolean
+  /** 明文密码(内存;导出转 hash)。 */
+  password?: string
+  /** 导出/解析往返:原件属性透传。 */
+  raw?: Record<string, unknown>
+}
+
 export interface SheetModel {
   name: string
   index: number
@@ -314,6 +376,10 @@ export interface SheetModel {
   background?: SheetBackground
   /** 文字水印(WPS「水印」;半透明旋转平铺画在网格上。**仅屏幕显示,不导出 .xlsx**)。1.16.0 */
   watermark?: WatermarkModel
+  /** 工作表保护(审阅选项卡;开启后锁定格只读)。缺省=未保护。1.16.0 */
+  sheetProtection?: SheetProtection
+  /** 允许编辑区域(审阅选项卡;保护时的可编辑例外区)。1.16.0 */
+  protectedRanges?: ProtectedRange[]
   showGridLines: boolean
 }
 
@@ -435,6 +501,8 @@ export interface WorkbookModel {
    * 单元格 CellModel.dispImgId 指向此表;无 WPS 内嵌图时为 undefined。
    */
   cellImages?: Map<string, CellImage>
+  /** 工作簿保护(审阅选项卡「保护工作簿」;lockStructure 禁增删/移动工作表)。缺省=未保护。1.16.0 */
+  protection?: WorkbookProtection
 }
 
 export const cellKey = (row: number, col: number) => `${row}:${col}`
@@ -475,6 +543,7 @@ export interface CellStyleOverride {
   textRotation?: number
   indent?: number
   numFmt?: string
+  protection?: { locked?: boolean; hidden?: boolean }
 }
 /**
  * 渲染钩子上下文 (Phase C, 2026-06-08).

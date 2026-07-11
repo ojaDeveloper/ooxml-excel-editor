@@ -3,7 +3,7 @@
  * 发"前后完整快照"事件、暴露命令式编辑 API + 查询 API。组合进 ViewerController(非继承)。
  * 这是要求 5("一切都有 API/事件")的承重墙:UI/公式/导出都建在它上面。
  */
-import type { CellModel, CellStyle, CellStyleOverride, ColumnInfo, ConditionalRule, DataValidationRule, ImageAnchor, MergeRange, PageSetupModel, RowInfo, SheetBackground, SheetModel, WatermarkModel, WorkbookModel } from '../model/types'
+import type { CellModel, CellStyle, CellStyleOverride, ColumnInfo, ConditionalRule, DataValidationRule, ImageAnchor, MergeRange, PageSetupModel, ProtectedRange, RowInfo, SheetBackground, SheetModel, SheetProtection, WatermarkModel, WorkbookModel, WorkbookProtection } from '../model/types'
 import { cellKey } from '../model/types'
 import { deleteRows as deleteRowsMut } from '../model/structure'
 import type { CellValue } from '../model/data-access'
@@ -675,6 +675,75 @@ export class EditController {
     this.markDirty()
     this.host.onModelChange()
     if (this.host.isRecalcEnabled()) this.refreshEngine()
+    return true
+  }
+
+  // ---- 审阅选项卡:单元格锁定 / 工作表保护 / 工作簿保护(均 cloneWorkbook 单次撤销)----
+
+  /**
+   * 设区域单元格「锁定」态(审阅选项卡「锁定单元格」;locked 缺省 true,仅保护工作表时生效)。
+   * 属保护授权动作 —— **不走 isEditable 闸门**(否则表已保护时锁定格自身是只读、永远解不开),
+   * 只要求 editing 开启。单次撤销。
+   */
+  setCellsLocked(range: MergeRange, locked: boolean): boolean {
+    if (!this.host.isEditingEnabled()) return false
+    const wb = this.host.getWorkbook()
+    const sheet = this.host.getSheet()
+    if (!wb || !sheet) return false
+    this.ensureBaseline()
+    const snap = cloneWorkbook(wb)
+    for (let r = range.top; r <= range.bottom; r++)
+      for (let c = range.left; c <= range.right; c++)
+        applyStyleOverride(sheet, r, c, { protection: { locked } })
+    this.pushUndo({ kind: 'restore-wb', snapshot: snap })
+    this.markDirty()
+    this.host.onModelChange()
+    return true
+  }
+
+  /** 设/清工作表保护(审阅选项卡「保护工作表」;null=解除)。改可编辑闸门 → onModelChange 重绘。单次撤销。 */
+  setSheetProtection(protection: SheetProtection | null): boolean {
+    if (!this.host.isEditingEnabled()) return false
+    const wb = this.host.getWorkbook()
+    const sheet = this.host.getSheet()
+    if (!wb || !sheet) return false
+    this.ensureBaseline()
+    const snap = cloneWorkbook(wb)
+    if (protection) sheet.sheetProtection = { ...protection }
+    else delete sheet.sheetProtection
+    this.pushUndo({ kind: 'restore-wb', snapshot: snap })
+    this.markDirty()
+    this.host.onModelChange()
+    return true
+  }
+
+  /** 设允许编辑区域(审阅选项卡「允许编辑区域」;替换整表列表)。单次撤销。 */
+  setProtectedRanges(ranges: ProtectedRange[]): boolean {
+    if (!this.host.isEditingEnabled()) return false
+    const wb = this.host.getWorkbook()
+    const sheet = this.host.getSheet()
+    if (!wb || !sheet) return false
+    this.ensureBaseline()
+    const snap = cloneWorkbook(wb)
+    sheet.protectedRanges = ranges.map((pr) => ({ ...pr, range: { ...pr.range } }))
+    this.pushUndo({ kind: 'restore-wb', snapshot: snap })
+    this.markDirty()
+    this.host.onModelChange()
+    return true
+  }
+
+  /** 设/清工作簿保护(审阅选项卡「保护工作簿」;null=解除)。单次撤销。 */
+  setWorkbookProtection(protection: WorkbookProtection | null): boolean {
+    if (!this.host.isEditingEnabled()) return false
+    const wb = this.host.getWorkbook()
+    if (!wb) return false
+    this.ensureBaseline()
+    const snap = cloneWorkbook(wb)
+    if (protection) wb.protection = { ...protection }
+    else delete wb.protection
+    this.pushUndo({ kind: 'restore-wb', snapshot: snap })
+    this.markDirty()
+    this.host.onModelChange()
     return true
   }
 

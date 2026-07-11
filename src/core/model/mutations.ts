@@ -273,6 +273,7 @@ export function mergeStyleOverride(base: CellStyle, over: CellStyleOverride): Ce
     font: over.font ? { ...base.font, ...over.font } : base.font,
     fill: over.fill ? { ...base.fill, ...over.fill } : base.fill,
     borders: over.borders ? { ...base.borders, ...over.borders } : base.borders,
+    protection: over.protection ? { ...base.protection, ...over.protection } : base.protection,
   }
 }
 

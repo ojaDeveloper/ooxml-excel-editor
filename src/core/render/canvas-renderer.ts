@@ -124,6 +124,8 @@ export class CanvasRenderer {
   private freeze: FreezeGeometry
   /** 冻结预览(WPS 冻结 ▾ 悬停某项时高亮将冻结的区域:灰底 + 分割线加重);null=不画。 */
   private freezePreview: { rows: number; cols: number } | null = null
+  /** 「显示批注」(审阅选项卡):true=常驻画所有批注小黄框。 */
+  private showAllComments = false
   private cond: ConditionalEngine
   private ctx: CanvasRenderingContext2D
   private dpr = 1
@@ -589,6 +591,57 @@ export class CanvasRenderer {
     if (flags.selection) this.drawSelection(view)
     if (flags.selection) this.drawFillPreview(view)
     if (flags.selection && this.freezePreview) this.drawFreezePreview(view)
+    if (flags.selection && this.showAllComments) this.drawAllComments(view)
+  }
+
+  /** 「显示批注」(审阅选项卡):常驻批注小黄框开关。调用方随后 render()。 */
+  setShowAllComments(on: boolean): void {
+    this.showAllComments = on
+  }
+
+  /** 常驻画出所有可见格的批注小黄框(锚在格右上,连一条引线到批注标记)。 */
+  private drawAllComments(view: ViewState): void {
+    const ctx = this.ctx
+    const hw = this.metrics.rowHeaderWidth
+    const hh = this.metrics.colHeaderHeight
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(hw, hh, view.width - hw, view.height - hh)
+    ctx.clip()
+    ctx.font = '12px "Segoe UI", "Microsoft YaHei", sans-serif'
+    ctx.textBaseline = 'top'
+    for (const cell of this.sheet.cells.values()) {
+      const text = cell.comment
+      if (!text) continue
+      const rect = this.cellScreenRect(view, cell.row, cell.col)
+      if (rect.x + rect.w < hw || rect.y + rect.h < hh || rect.x > view.width || rect.y > view.height) continue
+      // 框:格右上角外侧偏移一点
+      const bx = rect.x + rect.w + 8
+      const by = rect.y
+      const lines = String(text).split(/\r?\n/)
+      let maxW = 0
+      for (const ln of lines) maxW = Math.max(maxW, ctx.measureText(ln).width)
+      const boxW = Math.min(220, Math.max(60, maxW + 12))
+      const lineH = 16
+      const boxH = lines.length * lineH + 8
+      // 引线
+      ctx.strokeStyle = 'rgba(120,120,120,0.7)'
+      ctx.lineWidth = 1
+      ctx.beginPath(); ctx.moveTo(rect.x + rect.w, rect.y); ctx.lineTo(bx, by + 4); ctx.stroke()
+      // 黄底框 + 边框
+      ctx.fillStyle = '#FFFFE1'
+      ctx.strokeStyle = '#C9C9A6'
+      ctx.fillRect(bx, by, boxW, boxH)
+      ctx.strokeRect(bx + 0.5, by + 0.5, boxW, boxH)
+      // 文本
+      ctx.fillStyle = '#333333'
+      lines.forEach((ln, i) => {
+        let s = ln
+        while (s.length && ctx.measureText(s).width > boxW - 12) s = s.slice(0, -1)
+        ctx.fillText(s + (s.length < ln.length ? '…' : ''), bx + 6, by + 5 + i * lineH)
+      })
+    }
+    ctx.restore()
   }
 
   /** 设/清冻结预览区(悬停冻结菜单项时高亮将冻结的行/列区域)。调用方随后 render()。 */

@@ -13,6 +13,7 @@ import { anchorRect } from '../overlay/anchor'
 import { emuToPx, DEFAULT_MDW, PX_PER_POINT } from '../layout/units'
 import { injectCellImagesIntoZip } from './wps-cellimages'
 import { injectBackgroundsIntoZip } from './ws-background'
+import { injectWorkbookProtectionIntoZip } from './ws-protection'
 import { injectPivotTablesIntoZip, restoreOriginalPivotPartsIntoZip } from './pivot-tables'
 import type { ExportProgressFn } from '../progress'
 import { checkAborted } from './abort'
@@ -118,6 +119,10 @@ function applyStyle(ec: { font?: unknown; fill?: unknown; border?: unknown; alig
   if (st.indent) align.indent = st.indent
   if (Object.keys(align).length) ec.alignment = align
   if (st.numFmt && st.numFmt !== 'General') ec.numFmt = st.numFmt
+  // 单元格保护(审阅选项卡「锁定单元格」);仅在显式解锁/隐藏时写(locked 默认 true 不写省体积)
+  if (st.protection && (st.protection.locked === false || st.protection.hidden)) {
+    ;(ec as { protection?: unknown }).protection = { locked: st.protection.locked !== false, hidden: !!st.protection.hidden }
+  }
 }
 
 // ===== 条件格式导出(1.9.0) =====
@@ -369,6 +374,8 @@ function writeSheet(ws: any, sheet: SheetModel, wb: any): void {
   writePageSetupTo(ws, sheet)
   // 数据有效性(1.16.0:authoring 后回写;逐规则对 range 内格设 ExcelJS dataValidation)
   writeDataValidationsTo(ws, sheet)
+  // 工作表保护 + 允许编辑区域(1.16.0 审阅选项卡)
+  writeSheetProtectionTo(ws, sheet)
   // 图片(best-effort,单张失败跳过)
   const metrics = new GridMetrics(sheet, 1)
   for (const anchor of sheet.images) {
@@ -434,6 +441,38 @@ function applyModelOntoSheet(ws: any, sheet: SheetModel): void {
   writePageSetupTo(ws, sheet)
   // 数据有效性(overlay 也按模型回写:原件解析的 + 用户新建的都在 dataValidationRules,逐格覆盖设置)
   writeDataValidationsTo(ws, sheet)
+  // 工作表保护 + 允许编辑区域(1.16.0 审阅选项卡)
+  writeSheetProtectionTo(ws, sheet)
+}
+
+/**
+ * 工作表保护 + 允许编辑区域 → ExcelJS(审阅选项卡;rebuild + overlay 共用)。
+ * 未编辑的原件保护 raw 原样透传(保 hash);app 内新建/改的按 password + allow 重建。
+ * 无密码时不 hash(sheetProtection.sheet=true 即空密码保护,同 Excel)。
+ */
+function writeSheetProtectionTo(ws: any, sheet: SheetModel): void {
+  const prot = sheet.sheetProtection
+  if (prot?.protected) {
+    if (prot.raw) {
+      ws.sheetProtection = { ...prot.raw, sheet: true }
+    } else {
+      const model: Record<string, unknown> = { sheet: true, ...(prot.allow ?? {}) }
+      if (prot.password) {
+        // 复用 ExcelJS 的 Encryptor 生成 OOXML SHA-512 hash(protect() 是同步 resolve 的 Promise,可不 await)
+        try { ws.protect(prot.password, prot.allow ?? {}) } catch { ws.sheetProtection = model }
+      } else {
+        ws.sheetProtection = model
+      }
+    }
+  } else {
+    // 未保护:清掉 overlay 从原件带进来的保护
+    if (ws.sheetProtection) ws.sheetProtection = null
+  }
+  // 允许编辑区域(protectedRanges);ExcelJS worksheet 无高层 API,写进 model 供 xform 输出
+  const ranges = sheet.protectedRanges
+  if (ranges && ranges.length) {
+    ;(ws as any).protectedRanges = ranges.map((pr) => ({ name: pr.name, ref: rangeRef(pr.range) }))
+  }
 }
 
 /** 数据有效性 → ExcelJS `dataValidations.add(range, dv)`(rebuild + overlay 共用;单一真相源 = sheet.dataValidationRules)。 */
@@ -520,6 +559,13 @@ function finalizeBytes(buf: ArrayBuffer, workbook: WorkbookModel, opts: XlsxExpo
       bytes = injectBackgroundsIntoZip(bytes, workbook)
     } catch {
       /* 背景回注失败不影响主体导出 */
+    }
+  }
+  if (workbook.protection && (workbook.protection.lockStructure || workbook.protection.lockWindows)) {
+    try {
+      bytes = injectWorkbookProtectionIntoZip(bytes, workbook)
+    } catch {
+      /* 工作簿保护回注失败不影响主体导出 */
     }
   }
   if (opts.pivotTables) {

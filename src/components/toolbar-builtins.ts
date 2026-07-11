@@ -45,6 +45,8 @@ export const STYLE_TOOL_IDS = new Set([
   'fn-insert', 'fn-common', 'fn-logical', 'fn-text', 'fn-datetime', 'fn-lookup', 'fn-math', 'fn-more',
   'calc-options', 'recalc-workbook', 'recalc-sheet',
   'reapply', 'data-validation', 'dropdown-list', 'remove-duplicates', 'text-to-columns',
+  'comment-new', 'comment-delete', 'comment-prev', 'comment-next', 'comment-show',
+  'cell-lock', 'allow-edit-ranges', 'protect-sheet', 'protect-workbook', 'share-workbook',
   'fill', 'flash-fill', 'cell-styles', 'table-styles', 'convert', 'image',
   'print-preview',
   'page-setup', 'page-margins', 'page-orientation', 'paper-size', 'print-scale', 'print-titles',
@@ -399,6 +401,28 @@ export function buildStyleTool(id: string, ctx: StyleToolCtx): ResolvedToolbarIt
       return bi({ id, iconSvg: I('background'), label: '背景图片', title: '工作表背景图片 / 文字水印', disabled: disE, onClick: () => ctrl?.openBackgroundDialog() })
     case 'comment':
       return bi({ id, iconSvg: I('comment'), label: '批注', title: '插入/编辑批注(活动格)', disabled: disE, onClick: () => ctrl?.openCommentEditor() })
+    // ---- 审阅选项卡:批注 ----
+    case 'comment-new':
+      return bi({ id, iconSvg: I('comment-new'), label: '新建批注', title: '在活动格新建/编辑批注', disabled: disE, onClick: () => ctrl?.openCommentEditor() })
+    case 'comment-delete':
+      return bi({ id, iconSvg: I('comment-delete'), label: '删除批注', title: '删除活动格批注', disabled: disE || !ctrl?.activeHasComment?.(), onClick: () => ctrl?.deleteActiveComment() })
+    case 'comment-prev':
+      return bi({ id, iconSvg: I('comment-prev'), label: '上一条', title: '上一条批注', disabled: !ctrl?.hasAnyComment?.(), onClick: () => ctrl?.gotoComment(-1) })
+    case 'comment-next':
+      return bi({ id, iconSvg: I('comment-next'), label: '下一条', title: '下一条批注', disabled: !ctrl?.hasAnyComment?.(), onClick: () => ctrl?.gotoComment(1) })
+    case 'comment-show':
+      return bi({ id, iconSvg: I('comment-show'), label: '显示', title: '显示/隐藏所有批注', active: !!ctrl?.isShowAllComments?.(), onClick: () => ctrl?.toggleShowAllComments() })
+    // ---- 审阅选项卡:保护 ----
+    case 'cell-lock':
+      return bi({ id, iconSvg: I('cell-lock'), label: '锁定单元格', title: '锁定/解锁选区(仅在保护工作表时生效)', disabled: disE, active: !!ctrl?.isSelectionLocked?.(), onClick: () => ctrl?.toggleCellLock() })
+    case 'allow-edit-ranges':
+      return bi({ id, iconSvg: I('allow-edit-ranges'), label: '允许编辑区域', title: '设置保护时仍可编辑的区域', disabled: disE, onClick: () => ctrl?.openAllowEditRangesDialog() })
+    case 'protect-sheet':
+      return bi({ id, iconSvg: I('protect-sheet'), label: '保护工作表', title: '保护 / 撤销保护当前工作表', disabled: disE, active: !!ctrl?.isSheetProtected?.(), onClick: () => ctrl?.openProtectSheetDialog() })
+    case 'protect-workbook':
+      return bi({ id, iconSvg: I('protect-workbook'), label: '保护工作簿', title: '保护 / 撤销保护工作簿结构', disabled: disE, active: !!ctrl?.isWorkbookProtected?.(), onClick: () => ctrl?.openProtectWorkbookDialog() })
+    case 'share-workbook':
+      return bi({ id, iconSvg: I('share-workbook'), label: '共享工作簿', title: '该特性已被官方弃用', onClick: () => ctrl?.shareWorkbookNotice() })
     case 'fill':
       return bi({
         id, iconSvg: I('fill'), label: '填充', title: '填充(值+格式;公式自动改相对引用)', disabled: dis,

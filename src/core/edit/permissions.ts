@@ -7,7 +7,8 @@
  *      未命中**任一** target 的格直接只读;**未设(undefined)** = 不启用白名单(默认全可编辑)
  *   ③ 命中 `readOnlyRanges` → 只读(即便在白名单内也能再黑)
  *   ④ `cellReadOnly` 返 truthy → 只读
- *   ⑤ 否则可编辑
+ *   ⑤ 「保护工作表」开启 + 该格锁定 + 不在「允许编辑区域」→ 只读(文档级,审阅选项卡)
+ *   ⑥ 否则可编辑
  */
 import type { MergeRange, SheetModel } from '../model/types'
 import { cellKey } from '../model/types'
@@ -58,6 +59,24 @@ export function canEditDimension(
 
 function inRange(row: number, col: number, r: MergeRange): boolean {
   return row >= r.top && row <= r.bottom && col >= r.left && col <= r.right
+}
+
+/**
+ * 某格是否「锁定」(审阅选项卡「锁定单元格」)。缺省锁定(Excel/WPS 默认所有格 locked=true),
+ * 只有显式解锁(style.protection.locked === false)才是未锁定。只在「保护工作表」时影响可编辑性。
+ */
+export function isCellLocked(sheet: SheetModel, row: number, col: number): boolean {
+  const cell = sheet.cells.get(cellKey(row, col))
+  const st = cell ? sheet.styles[cell.styleId] : sheet.styles[0]
+  return st?.protection?.locked !== false
+}
+
+/** 工作表已保护 + 该格锁定 + 不在「允许编辑区域」→ 受保护只读。未保护恒 false。 */
+export function isProtectedReadOnly(sheet: SheetModel, row: number, col: number): boolean {
+  if (!sheet.sheetProtection?.protected) return false
+  const ranges = sheet.protectedRanges
+  if (ranges) for (const pr of ranges) if (inRange(row, col, pr.range)) return false // 允许编辑区例外
+  return isCellLocked(sheet, row, col)
 }
 
 /** 单格 / 行 / 列 / 区域 四态 target 命中判定. 形状由有哪些字段自动识别. */
@@ -142,5 +161,7 @@ export function resolveEditable(sheet: SheetModel, row: number, col: number, cfg
     const cell = sheet.cells.get(cellKey(row, col)) ?? null
     if (cfg.cellReadOnly(cell, { row, col })) return false
   }
+  // ⑥ 工作表保护(审阅选项卡):保护开启时锁定格只读(允许编辑区例外)。文档级,独立于 app 配置。
+  if (isProtectedReadOnly(sheet, row, col)) return false
   return true
 }
