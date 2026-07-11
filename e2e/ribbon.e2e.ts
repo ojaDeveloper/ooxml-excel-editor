@@ -784,16 +784,15 @@ test.describe('WPS 式选项卡 Ribbon(工具板块 · 分组面板)', () => {
     await page.keyboard.press('Escape')
 
     // 计算选项 → 手动:编辑源格 → 依赖公式不变;重算工作簿 → 变
-    const recalcReady = await page.evaluate(() => (window as any).__excelViewer.isRecalcReady?.())
-    if (recalcReady) {
-      await panel.getByRole('button', { name: /计算选项/ }).click()
-      await page.locator('.tb-menu').getByRole('button', { name: /手动/ }).click()
-      const d3Before = await page.evaluate(() => (window as any).__excelViewer.getCellValue(2, 3)) // 金额 D3=B3*C3
-      await page.evaluate(() => (window as any).__excelViewer.editCell(2, 1, 9999)) // 单价 B3=9999
-      expect(await page.evaluate(() => (window as any).__excelViewer.getCellValue(2, 3)), '手动:D3 未级联').toBe(d3Before)
-      await panel.getByRole('button', { name: /重算工作簿/ }).click()
-      await expect.poll(async () => page.evaluate(() => (window as any).__excelViewer.getCellValue(2, 3))).toBe(9999 * 120)
-    }
+    // 内置公式引擎异步 warm;等就绪再断言(而非 ready 才跑、否则静默跳过,避免"没测到也绿")
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.isRecalcReady?.() ?? false), { timeout: 8000 }).toBe(true)
+    await panel.getByRole('button', { name: /计算选项/ }).click()
+    await page.locator('.tb-menu').getByRole('button', { name: /手动/ }).click()
+    const d3Before = await page.evaluate(() => (window as any).__excelViewer.getCellValue(2, 3)) // 金额 D3=B3*C3
+    await page.evaluate(() => (window as any).__excelViewer.editCell(2, 1, 9999)) // 单价 B3=9999
+    expect(await page.evaluate(() => (window as any).__excelViewer.getCellValue(2, 3)), '手动:D3 未级联').toBe(d3Before)
+    await panel.getByRole('button', { name: /重算工作簿/ }).click()
+    await expect.poll(async () => page.evaluate(() => (window as any).__excelViewer.getCellValue(2, 3))).toBe(9999 * 120)
   })
 
   test('页面组:打印预览 → 弹分页预览浮层(页图 + 页码 + 打印/关闭);只读也可用(批 B)', async ({ page }) => {
