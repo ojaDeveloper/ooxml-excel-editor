@@ -71,6 +71,26 @@ describe('xlsx-writer 往返(从模型重建 → 重解析,值/样式/合并/几
     expect(ws.views?.[0]?.state).toBe('frozen') // 冻结存活
   })
 
+  it('数据有效性往返:list + whole 规则导出后重解析存活(数据选项卡 authoring)', async () => {
+    const wb = workbook()
+    wb.sheets[0].dataValidationRules = [
+      { range: { top: 0, left: 0, bottom: 4, right: 0 }, type: 'list', formulae: [], options: ['苹果', '香蕉', '橙子'], allowBlank: true },
+      { range: { top: 0, left: 1, bottom: 4, right: 1 }, type: 'whole', operator: 'between', formulae: [1, 100], allowBlank: false, showErrorMessage: true, error: '请输入 1-100', errorStyle: 'stop' },
+    ]
+    const buf = await (await workbookToXlsxBlob(wb)).arrayBuffer()
+    const wb2 = new ExcelJS.Workbook()
+    await wb2.xlsx.load(buf)
+    const dv: any = (wb2.getWorksheet('S1') as any).dataValidations?.model ?? {}
+    const entries = Object.entries(dv)
+    const list = entries.find(([, v]) => (v as any).type === 'list')
+    const whole = entries.find(([, v]) => (v as any).type === 'whole')
+    expect(list, 'list 规则往返').toBeTruthy()
+    expect((list![1] as any).formulae[0]).toContain('苹果')
+    expect(whole, 'whole 规则往返').toBeTruthy()
+    expect((whole![1] as any).operator).toBe('between')
+    expect((whole![1] as any).formulae.map(String)).toEqual(['1', '100']) // ExcelJS 重解析回 number,归一化比对
+  })
+
   it('页面选项卡往返:方向 + 打印网格线/行号列标(printOptions)导出后重解析存活(批 B)', async () => {
     const wb = workbook()
     wb.sheets[0].pageSetup = { orientation: 'landscape', printGridLines: true, printHeadings: true }

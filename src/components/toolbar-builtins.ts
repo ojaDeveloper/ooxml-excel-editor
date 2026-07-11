@@ -44,6 +44,7 @@ export const STYLE_TOOL_IDS = new Set([
   'percent', 'comma', 'currency', 'decimal-inc', 'decimal-dec', 'autosum', 'comment',
   'fn-insert', 'fn-common', 'fn-logical', 'fn-text', 'fn-datetime', 'fn-lookup', 'fn-math', 'fn-more',
   'calc-options', 'recalc-workbook', 'recalc-sheet',
+  'reapply', 'data-validation', 'dropdown-list', 'remove-duplicates', 'text-to-columns',
   'fill', 'flash-fill', 'cell-styles', 'table-styles', 'convert', 'image',
   'print-preview',
   'page-setup', 'page-margins', 'page-orientation', 'paper-size', 'print-scale', 'print-titles',
@@ -260,6 +261,17 @@ export function buildStyleTool(id: string, ctx: StyleToolCtx): ResolvedToolbarIt
       return bi({ id, iconSvg: I('recalc'), label: '重算工作簿', title: '重算所有公式(需开启公式重算)', disabled: disE, showLabel: true, onClick: () => ctrl?.recalcAll() })
     case 'recalc-sheet':
       return bi({ id, iconSvg: I('recalc'), label: '计算工作表', title: '只重算当前工作表', disabled: disE, showLabel: true, onClick: () => ctrl?.recalcActiveSheet() })
+    // ---- 数据选项卡 ----
+    case 'reapply':
+      return bi({ id, iconSvg: I('reapply'), label: '重新应用', title: '重新应用当前筛选', showLabel: true, disabled: !ctrl?.hasFilters?.(), onClick: () => ctrl?.reapplyFilters() })
+    case 'data-validation':
+      return bi({ id, iconSvg: I('data-validation'), label: '有效性', title: '数据有效性(建/改验证规则)', disabled: disE, onClick: () => ctrl?.openDataValidationDialog() })
+    case 'dropdown-list':
+      return bi({ id, iconSvg: I('dropdown-list'), label: '下拉列表', title: '设置下拉列表(列表型数据有效性)', disabled: disE, onClick: () => ctrl?.openDataValidationDialog('list') })
+    case 'remove-duplicates':
+      return bi({ id, iconSvg: I('remove-duplicates'), label: '重复项', title: '删除重复项', disabled: dis, onClick: () => ctrl?.openRemoveDuplicatesDialog() })
+    case 'text-to-columns':
+      return bi({ id, iconSvg: I('text-to-columns'), label: '分列', title: '文本分列(按分隔符拆当前列)', disabled: dis, onClick: () => ctrl?.openTextToColumnsDialog() })
     case 'freeze': {
       const fz = ctrl?.getFreezeState?.()
       const frozen = !!(fz && (fz.frozenRows || fz.frozenCols))

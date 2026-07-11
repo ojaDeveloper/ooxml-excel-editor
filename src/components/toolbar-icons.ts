@@ -123,6 +123,16 @@ export const TOOLBAR_ICONS: Record<string, string> = {
   'table-styles': '<rect x="3" y="4" width="18" height="16" rx="1"/><rect x="3" y="4" width="18" height="4" fill="currentColor" stroke="none" opacity="0.85"/><rect x="3" y="12" width="18" height="4" fill="currentColor" stroke="none" opacity="0.2"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/>',
   // 转换(双向箭头)
   convert: '<path d="M4 8h13"/><path d="M14 5l3 3-3 3"/><path d="M20 16H7"/><path d="M10 13l-3 3 3 3"/>',
+  // 重新应用(漏斗 + 循环箭头)
+  reapply: '<path d="M3 5h13l-5 6v5l-3-1.5V11z"/><path d="M19 14a3.5 3.5 0 0 1-5.5 2.9"/><path d="M19 11v3h-3"/>',
+  // 数据有效性(框 + 对勾)
+  'data-validation': '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M8 12.5l2.5 2.5L16 9"/>',
+  // 下拉列表(框 + 列表 + 下拉角标)
+  'dropdown-list': '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M7 10h6M7 14h6"/><path d="M15.5 9.5l2 2 2-2"/>',
+  // 删除重复项(行 + 叉)
+  'remove-duplicates': '<rect x="3" y="4" width="12" height="15" rx="1"/><path d="M6 8h6M6 11.5h6M6 15h4"/><path d="M16 15l5 5m0-5l-5 5"/>',
+  // 文本分列(一列拆两列 + 分隔箭头)
+  'text-to-columns': '<path d="M3 5h6v14H3z"/><path d="M15 5h6v14h-6z"/><path d="M10.5 12h3"/><path d="M12.5 10l1.5 2-1.5 2M11.5 10l-1.5 2 1.5 2"/>',
   // 插入函数(fx)
   fx: '<text x="2" y="17" font-size="14" font-style="italic" font-family="Georgia,serif" fill="currentColor" stroke="none">fx</text>',
   // 函数库(花括号)

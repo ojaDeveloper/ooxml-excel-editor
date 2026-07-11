@@ -367,6 +367,8 @@ function writeSheet(ws: any, sheet: SheetModel, wb: any): void {
   writeConditionalFormatting(ws, sheet)
   // 页面设置 + 分页符(1.16.0)
   writePageSetupTo(ws, sheet)
+  // 数据有效性(1.16.0:authoring 后回写;逐规则对 range 内格设 ExcelJS dataValidation)
+  writeDataValidationsTo(ws, sheet)
   // 图片(best-effort,单张失败跳过)
   const metrics = new GridMetrics(sheet, 1)
   for (const anchor of sheet.images) {
@@ -430,6 +432,22 @@ function applyModelOntoSheet(ws: any, sheet: SheetModel): void {
   writeConditionalFormatting(ws, sheet)
   // 页面设置 + 分页符(1.16.0;overlay 也回写 —— 用户改了才有 pageSetup,没改则模型里就是原件解析值)
   writePageSetupTo(ws, sheet)
+  // 数据有效性(overlay 也按模型回写:原件解析的 + 用户新建的都在 dataValidationRules,逐格覆盖设置)
+  writeDataValidationsTo(ws, sheet)
+}
+
+/** 数据有效性 → ExcelJS `dataValidations.add(range, dv)`(rebuild + overlay 共用;单一真相源 = sheet.dataValidationRules)。 */
+function writeDataValidationsTo(ws: any, sheet: SheetModel): void {
+  const rules = sheet.dataValidationRules
+  if (!rules?.length || !ws.dataValidations?.add) return
+  for (const rule of rules) {
+    const dv: Record<string, unknown> = { type: rule.type, allowBlank: !!rule.allowBlank }
+    if (rule.operator) dv.operator = rule.operator
+    dv.formulae = rule.type === 'list' ? [`"${(rule.options ?? []).join(',')}"`] : (rule.formulae ?? []).map((f) => String(f))
+    if (rule.showErrorMessage) { dv.showErrorMessage = true; if (rule.errorStyle) dv.errorStyle = rule.errorStyle; if (rule.errorTitle) dv.errorTitle = rule.errorTitle; if (rule.error) dv.error = rule.error }
+    if (rule.showInputMessage) { dv.showInputMessage = true; if (rule.promptTitle) dv.promptTitle = rule.promptTitle; if (rule.prompt) dv.prompt = rule.prompt }
+    try { ws.dataValidations.add(rangeRef(rule.range), dv) } catch { /* ExcelJS 版本差异,跳过 */ }
+  }
 }
 
 /**

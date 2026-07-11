@@ -372,7 +372,7 @@ viewer.value.getRangeData(viewer.value.getSelection())  // 取"我选中的"区�
 | `plugins` | `ExcelPlugin[]` | 插件数组(`definePlugin` 打包 theme/cellStyle/transformModel/events/overlay/toolbar/setup);见 [插件](EXTENDING.md#插件-defineplugin) |
 | `openLinks` | `boolean` | 单击超链接是否自动打开(默认 `true`;`false` 只发 `@hyperlink` 事件,自己处理) |
 
-> 编辑相关 props 详见下方 [编辑](#编辑可选默认只读) 章节;数据验证(开 `editable` 后**编辑时拦截非法输入** + 列表型下拉选值)无需额外 prop,解析到的规则自动生效。
+> 编辑相关 props 详见下方 [编辑](#编辑可选默认只读) 章节;数据验证(开 `editable` 后**编辑时拦截非法输入** + 列表型下拉选值)无需额外 prop,解析到的规则自动生效。**1.16.0 起可创建/修改验证规则**(数据选项卡「有效性 / 下拉列表」→ 对话框:列表/整数/小数/日期/时间/文本长度/自定义 + 出错警告;`openDataValidationDialog()`/`setDataValidation()`,导出 `.xlsx` 往返)。同选项卡还有**删除重复项**(`openRemoveDuplicatesDialog()`)、**文本分列**(`openTextToColumnsDialog()`)、**重新应用筛选**。
 
 | 事件 | 载荷 | 触发时机 |
 |---|---|---|

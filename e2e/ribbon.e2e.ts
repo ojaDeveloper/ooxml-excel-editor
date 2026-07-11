@@ -608,6 +608,58 @@ test.describe('WPS 式选项卡 Ribbon(工具板块 · 分组面板)', () => {
     await expect.poll(async () => (await v()).frozenCols).toBe(0)
   })
 
+  test('数据组:数据有效性 authoring(下拉列表)+ 删除重复项 + 文本分列', async ({ page }) => {
+    await page.setViewportSize({ width: 1680, height: 860 })
+    await loadSample(page)
+    await page.getByRole('checkbox', { name: 'Ribbon' }).check()
+    await page.getByRole('checkbox', { name: '编辑模式' }).check()
+    await page.locator('.ribbon-tabs').getByRole('tab', { name: '数据' }).click()
+    const panel = page.locator('.ribbon-panel')
+    const dvRules = () => page.evaluate(() => (window as any).__excelViewer.getWorkbook()?.sheets?.[(window as any).__excelViewer.getActiveSheet()]?.dataValidationRules?.length ?? 0)
+
+    // 下拉列表 → 数据有效性对话框(list)→ 填项 → 确定 → 规则入模型
+    await page.evaluate(() => (window as any).__excelViewer.setSelection({ top: 8, left: 0, bottom: 8, right: 0 }))
+    await page.waitForTimeout(150)
+    await panel.locator('.rb-btn').filter({ hasText: '下拉列表' }).click()
+    const dvCard = page.locator('.ooxml-datavalid-card')
+    await expect(dvCard).toBeVisible()
+    await dvCard.locator('[data-list]').fill('苹果,香蕉,橙子')
+    await dvCard.locator('[data-ok]').click()
+    await expect(dvCard).toBeHidden()
+    await expect.poll(dvRules).toBeGreaterThanOrEqual(1)
+
+    // 文本分列:活动格设 "x,y,z" → 选中 → 分列(逗号)→ 右侧格拆出
+    await page.evaluate(() => { const v = (window as any).__excelViewer; v.editCell(9, 0, 'x,y,z'); v.setSelection({ top: 9, left: 0, bottom: 9, right: 0 }) })
+    await page.waitForTimeout(100)
+    await panel.locator('.rb-btn').filter({ hasText: '分列' }).click()
+    const t2c = page.locator('.ooxml-t2c-card')
+    await expect(t2c).toBeVisible()
+    await t2c.locator('[data-delim="CUSTOM"]').check().catch(() => {})
+    await t2c.locator('[name="dv-delim"][data-delim=","]').check()
+    await t2c.locator('[data-ok]').click()
+    await expect(t2c).toBeHidden()
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.getCellValue(9, 1))).toBe('y')
+    expect(await page.evaluate(() => (window as any).__excelViewer.getCellValue(9, 2))).toBe('z')
+
+    // 删除重复项:造 3 行,两行重复 → 删 1 行
+    await page.evaluate(() => {
+      const v = (window as any).__excelViewer
+      v.editCell(12, 0, 'dup'); v.editCell(12, 1, '1')
+      v.editCell(13, 0, 'dup'); v.editCell(13, 1, '1')
+      v.editCell(14, 0, 'uniq'); v.editCell(14, 1, '2')
+      v.setSelection({ top: 12, left: 0, bottom: 14, right: 1 })
+    })
+    await page.waitForTimeout(100)
+    await panel.locator('.rb-btn').filter({ hasText: '重复项' }).click()
+    const rd = page.locator('.ooxml-removedup-card')
+    await expect(rd).toBeVisible()
+    await rd.locator('[data-header]').uncheck() // 无标题:三行都算数据
+    await rd.locator('[data-ok]').click()
+    await expect(rd).toBeHidden()
+    // 重复行被删 → 原 row13 上移,row12='dup', row13='uniq'
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.getCellValue(13, 0))).toBe('uniq')
+  })
+
   test('公式组:插入函数对话框(选函数→逐参→实时预览→插入)+ 计算选项手动/重算', async ({ page }) => {
     await page.setViewportSize({ width: 1680, height: 860 })
     await loadSample(page)

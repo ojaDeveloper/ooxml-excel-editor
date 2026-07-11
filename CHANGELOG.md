@@ -8,6 +8,14 @@
 >
 > **★ 默认即启用**:既不传 `ribbon` 也不传 `:toolbar` 数组时,**默认渲染内置 WPS 式 Ribbon `DEFAULT_RIBBON`(7 选项卡)**+ 齿轮设置面板。**想切回旧扁平工具栏 → 显式传 `:toolbar` 数组**(如 `['find','filter','sort']`);`ribbon={false}` / `:ribbon="false"` 完全不渲染。〔注:此前迭代中一度以"不传 = 旧扁平栏、零回归"为默认;本版按需求改为**默认开启 Ribbon**,旧栏改为显式 opt-in。〕
 
+### 新增 — 数据选项卡(现有接线 + 数据有效性authoring + 删除重复 + 文本分列)
+
+- **接现有**:数据透视表 / 排序 / 筛选 / 全部显示(clear-filter)/ 填充 按 WPS 版式摆进数据 tab;新 `reapply`(重新应用,重跑当前筛选,`controller.reapplyFilters`)。DEFAULT_RIBBON 数据 tab = 数据透视表组 + 排序和筛选组 + 数据工具组。
+- **数据有效性 authoring**(此前只解析+拦截,无创建 UI):框架无关 [`data-validation-dialog-host.ts`](./src/core/viewer/data-validation-dialog-host.ts)(类型 列表/整数/小数/日期/时间/文本长度/自定义 + 运算符 + 操作数/列表来源/自定义公式 + 允许空值 + 出错警告 停止/警告/信息 + 错误信息)。`data-validation`(有效性)/ `dropdown-list`(下拉列表,直达 list)工具。命令 `edit.setDataValidation(rule|null, range)`(cloneWorkbook 单次撤销,同步 `dataValidations`/`dataValidationLists`);controller `openDataValidationDialog`/`setDataValidation` + `ViewerApi`(三壳)。**导出回写**:新 `writeDataValidationsTo`(rebuild + overlay 两路径,ExcelJS `dataValidations.add(range, dv)`;单测锁 list+whole 往返)。
+- **删除重复项**:框架无关 [`remove-duplicates-dialog-host.ts`](./src/core/viewer/remove-duplicates-dialog-host.ts)(按哪些列判重 + 数据含标题)。`edit.removeDuplicates(range, keyCols, hasHeader)`:按 keyCols 组合判重、保留首次、降序删重复行,cloneWorkbook 单次撤销。工具 `remove-duplicates`。
+- **文本分列**:框架无关 [`text-to-columns-dialog-host.ts`](./src/core/viewer/text-to-columns-dialog-host.ts)(制表/逗号/分号/空格/自定义)。`edit.textToColumns(range, delimiter)`:单列每格按分隔符拆分写入本行右侧列(向右覆盖,同 Excel 默认),cloneWorkbook 单次撤销。工具 `text-to-columns`。
+- 仍未做(我们没有,已置灰/省略):分类汇总·创建组/分级显示(outline)·数据对比·合并计算·获取数据/全部刷新/股票·智能分析/数据校对/AI 分析/查找录入/数据查询。措辞对外中性。
+
 ### 新增 — 公式选项卡(函数库 + 计算组 + 插入函数对话框)
 
 - **函数库(只列我们支持的 75 个内置函数,按分类)**:`fn-insert`(插入函数 fx)/ `autosum`(求和)/ `fn-common`(常用)/ `fn-logical`(逻辑)/ `fn-text`(文本)/ `fn-datetime`(时间)/ `fn-lookup`(查找与引用)/ `fn-math`(数学和三角)/ `fn-more`(其他函数:统计+信息)。财务类无函数故省略。分类元数据 [`formula/builtin/catalog.ts`](./src/core/formula/builtin/catalog.ts)(`FUNCTION_CATEGORIES` + `parseSignature` + `functionMeta`;单测锁"无孤儿函数",全部 75 个函数都归了类)。
@@ -143,7 +151,7 @@
 
 ### 测试 / 文档
 
-- 单测 +59(`ribbon-types` 25 / `toolbar-builtins` 6 / `ribbon-persist` 8 / `page-setup` 6 含背景命令+zip 回注 / `fill-upgrade` 14 公式偏移+序列);**深化再 +19**(`toolbar-builtins` 画廊/粘贴/下划线/图片 +5 / `xlsx-writer` 双下划线往返 +1 / `flash-fill` 10 / `page-setup` 背景重排映射 +1 / `ribbon-types` 默认 Ribbon+isRibbonMode +2),共 **522** →(内嵌图/编辑写入层修复 +8;页面选项卡批 A `toolbar-builtins` WPS 页面下拉 +2;批 B `pagesetup` 打印选项 parse +1 / `xlsx-writer` printOptions 往返 +1;冻结 `freeze-header` 智能识别 +5;公式选项卡 `catalog` 分类/签名 +5)**544 全过**(+ `size-estimate` 4 / `image-dpi` 7);e2e:[`ribbon.e2e.ts`](./e2e/ribbon.e2e.ts) 含 Ctrl+E 快速填充 / 默认即 Ribbon / 常规 tab 切编辑模式同步 / 粘贴 tab 配置 / 标题栏文件信息 / **WPS 浮动图全套**(插入·右键菜单·resize·压缩提示·旋转·裁剪·冻结拖出·冻结拖入不裁·**内嵌图格双击不进编辑**·**公式/数值格双击播种可编辑串**)·**页面选项卡 WPS 独立下拉**(方向/纸张/页边距/缩放直接生效)·**打印网格线/行号列标切换**·**打印预览浮层(只读可用)**·**冻结 WPS 6 项动态标签 + 悬停高亮预览**·**公式选项卡插入函数对话框(逐参+实时预览+插入)+ 计算选项手动/重算**,[`image-lightbox.e2e.ts`](./e2e/image-lightbox.e2e.ts) 加**双击图全屏(只读+可编辑两模式)**,全套 **221 e2e 全绿**。三壳 typecheck + build 全绿;**10 个浮动图 `ViewerApi` 方法三壳(Vue3/React/Vue2)绑定齐**。README / EXTENDING 同步。
+- 单测 +59(`ribbon-types` 25 / `toolbar-builtins` 6 / `ribbon-persist` 8 / `page-setup` 6 含背景命令+zip 回注 / `fill-upgrade` 14 公式偏移+序列);**深化再 +19**(`toolbar-builtins` 画廊/粘贴/下划线/图片 +5 / `xlsx-writer` 双下划线往返 +1 / `flash-fill` 10 / `page-setup` 背景重排映射 +1 / `ribbon-types` 默认 Ribbon+isRibbonMode +2),共 **522** →(内嵌图/编辑写入层修复 +8;页面选项卡批 A `toolbar-builtins` WPS 页面下拉 +2;批 B `pagesetup` 打印选项 parse +1 / `xlsx-writer` printOptions 往返 +1;冻结 `freeze-header` 智能识别 +5;公式选项卡 `catalog` 分类/签名 +5;数据选项卡 `xlsx-writer` 数据有效性往返 +1)**545 全过**(+ `size-estimate` 4 / `image-dpi` 7);e2e:[`ribbon.e2e.ts`](./e2e/ribbon.e2e.ts) 含 Ctrl+E 快速填充 / 默认即 Ribbon / 常规 tab 切编辑模式同步 / 粘贴 tab 配置 / 标题栏文件信息 / **WPS 浮动图全套**(插入·右键菜单·resize·压缩提示·旋转·裁剪·冻结拖出·冻结拖入不裁·**内嵌图格双击不进编辑**·**公式/数值格双击播种可编辑串**)·**页面选项卡 WPS 独立下拉**(方向/纸张/页边距/缩放直接生效)·**打印网格线/行号列标切换**·**打印预览浮层(只读可用)**·**冻结 WPS 6 项动态标签 + 悬停高亮预览**·**公式选项卡插入函数对话框(逐参+实时预览+插入)+ 计算选项手动/重算**·**数据选项卡数据有效性 authoring(下拉列表)+ 删除重复 + 文本分列**,[`image-lightbox.e2e.ts`](./e2e/image-lightbox.e2e.ts) 加**双击图全屏(只读+可编辑两模式)**,全套 **222 e2e 全绿**。三壳 typecheck + build 全绿;**10 个浮动图 `ViewerApi` 方法三壳(Vue3/React/Vue2)绑定齐**。README / EXTENDING 同步。
 
 ## [1.15.2] - 2026-06-25
 

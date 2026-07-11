@@ -10,7 +10,7 @@
  * onSelectionChange(壳据此 +1 让选区相关计算属性重算)、onCellClick/onCellDblClick/onHyperlink/onFilterButton/onTooltip
  * (交互回调,壳决定 emit / 插件派发 / 策略)。壳不需镜像 contentSize/selection —— 直接读控制器。
  */
-import type { BorderEdge, CellModel, CellStyle, CellStyleOverride, ColumnInfo, ConditionalRule, HAlign, ImageAnchor, MergeRange, PageSetupModel, PivotFilterRule, PivotSummary, PivotTableLayout, PivotTableModel, RowInfo, SheetBackground, SheetModel, VAlign, WatermarkModel, WorkbookModel } from '../model/types'
+import type { BorderEdge, CellModel, CellStyle, CellStyleOverride, ColumnInfo, ConditionalRule, DataValidationRule, HAlign, ImageAnchor, MergeRange, PageSetupModel, PivotFilterRule, PivotSummary, PivotTableLayout, PivotTableModel, RowInfo, SheetBackground, SheetModel, VAlign, WatermarkModel, WorkbookModel } from '../model/types'
 import { cellKey } from '../model/types'
 import { setCellValue, setImageRect, cloneImageAnchor } from '../model/mutations'
 import { pxToEmu, emuToPx } from '../layout/units'
@@ -55,6 +55,9 @@ import { type PasteBehavior, DEFAULT_PASTE_BEHAVIOR, PASTE_PRESET_VALUES_ONLY } 
 import { LightboxHost } from './lightbox-host'
 import { PrintPreviewDialogHost } from './print-preview-dialog-host'
 import { InsertFunctionDialogHost } from './insert-function-dialog-host'
+import { DataValidationDialogHost } from './data-validation-dialog-host'
+import { RemoveDuplicatesDialogHost } from './remove-duplicates-dialog-host'
+import { TextToColumnsDialogHost } from './text-to-columns-dialog-host'
 import { parseFormula } from '../formula/builtin/parse'
 import { evalAst, type RefResolver } from '../formula/builtin/eval'
 import { scalarOf, isErr } from '../formula/builtin/values'
@@ -243,6 +246,9 @@ export class ViewerController {
   private lightbox = new LightboxHost()
   private printPreview = new PrintPreviewDialogHost()
   private insertFnDialog = new InsertFunctionDialogHost()
+  private dvDialog = new DataValidationDialogHost()
+  private removeDupDialog = new RemoveDuplicatesDialogHost()
+  private t2cDialog = new TextToColumnsDialogHost()
   private pivotDialog = new PivotDialogHost()
   private pivotPanel = new PivotFieldPanelHost()
   private pasteConfigDialog = new PasteConfigDialogHost()
@@ -658,6 +664,9 @@ export class ViewerController {
     this.lightbox.dispose()
     this.printPreview.dispose()
     this.insertFnDialog.dispose()
+    this.dvDialog.dispose()
+    this.removeDupDialog.dispose()
+    this.t2cDialog.dispose()
     this.pivotDialog.dispose()
     this.pivotPanel.dispose()
     this.pasteConfigDialog.dispose()
@@ -3657,6 +3666,72 @@ export class ViewerController {
   /** 计算模式(「计算选项」自动/手动)。 */
   getCalcMode(): 'auto' | 'manual' { return this.edit.getCalcMode() }
   setCalcMode(mode: 'auto' | 'manual'): void { this.edit.setCalcMode(mode) }
+
+  // ---- 数据选项卡:重新应用筛选 / 数据有效性 / 删除重复 / 文本分列 ----
+  /** 当前选区;无选区则退化为活动格 1×1。 */
+  private selectionOrActive(): MergeRange | null {
+    const sel = this.getSelection()
+    if (sel) return sel
+    const a = this.selActive
+    return a ? { top: a.row, left: a.col, bottom: a.row, right: a.col } : null
+  }
+  /** 重新应用当前筛选(数据变更后手动重跑)。 */
+  reapplyFilters(): boolean {
+    if (!this.sheet?.autoFilterRange) return false
+    this.applyFilters()
+    this.render()
+    return true
+  }
+  /** 打开数据有效性对话框(取选区当 range;presetType='list' 供「下拉列表」直达)。需 editable。 */
+  openDataValidationDialog(presetType?: DataValidationRule['type']): boolean {
+    const sel = this.selectionOrActive()
+    if (!this.editCfg.editable || !sel || !this.sheet) return false
+    const a = this.selActive ?? { row: sel.top, col: sel.left }
+    const current = findValidationRuleAt(this.sheet, a.row, a.col) ?? null
+    this.dvDialog.show({
+      presetType,
+      current,
+      onApply: (rule) => this.setDataValidation(rule, sel),
+    })
+    return true
+  }
+  /** 设/清区域数据有效性(rule=null 清除;range 缺省用当前选区)。 */
+  setDataValidation(rule: Omit<DataValidationRule, 'range'> | null, range?: MergeRange): boolean {
+    const rg = range ?? this.getSelection()
+    if (!rg) return false
+    const full = rule ? ({ ...rule, range: { ...rg } } as DataValidationRule) : null
+    const ok = this.edit.setDataValidation(full, rg)
+    if (ok) this.render()
+    return ok
+  }
+  /** 打开删除重复项对话框(选区各列 + 表头标签)。需 editable。 */
+  openRemoveDuplicatesDialog(): boolean {
+    const sel = this.selectionOrActive()
+    if (!this.editCfg.editable || !sel || !this.sheet) return false
+    const sheet = this.sheet
+    const columns = []
+    for (let c = sel.left; c <= sel.right; c++) {
+      const head = getCellText(sheet, sel.top, c, this.workbook?.date1904 ?? false).trim()
+      columns.push({ index: c, label: head || `列 ${colLabel(c)}` })
+    }
+    this.removeDupDialog.show({
+      columns,
+      onApply: (keyCols, hasHeader) => {
+        this.edit.removeDuplicates(sel, keyCols, hasHeader)
+        this.refreshContentSize(); this.render()
+      },
+    })
+    return true
+  }
+  /** 打开文本分列对话框(按分隔符拆当前选区单列)。需 editable。 */
+  openTextToColumnsDialog(): boolean {
+    const sel = this.selectionOrActive()
+    if (!this.editCfg.editable || !sel) return false
+    this.t2cDialog.show({
+      onApply: (delimiter) => { this.edit.textToColumns(sel, delimiter); this.render() },
+    })
+    return true
+  }
   /** 隐藏/显示选区所在行(WPS 行和列 ▾)。非撤销(可再"显示"还原)。 */
   setSelectionRowsHidden(hidden: boolean): boolean {
     const sel = this.getSelection()

@@ -291,6 +291,15 @@ export interface ViewerApi {
   /** 计算模式(「计算选项」):auto=编辑即重算 / manual=待手动重算。 */
   getCalcMode(): 'auto' | 'manual'
   setCalcMode(mode: 'auto' | 'manual'): void
+  // ---- 数据选项卡 ----
+  /** 重新应用当前筛选(数据变更后手动重跑)。 */
+  reapplyFilters(): boolean
+  /** 打开数据有效性对话框(presetType='list' 供「下拉列表」直达)。需 editable。 */
+  openDataValidationDialog(presetType?: 'list' | 'whole' | 'decimal' | 'date' | 'time' | 'textLength' | 'custom'): boolean
+  /** 打开删除重复项对话框。需 editable。 */
+  openRemoveDuplicatesDialog(): boolean
+  /** 打开文本分列对话框(按分隔符拆当前选区单列)。需 editable。 */
+  openTextToColumnsDialog(): boolean
   /** 剪切(复制 + 清内容)。 */
   cutSelection(): Promise<boolean>
   /** 清除选区格式(不删值)。 */

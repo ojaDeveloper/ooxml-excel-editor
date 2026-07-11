@@ -199,6 +199,12 @@ export const TOOL_CATALOG: ToolMeta[] = [
   { id: 'calc-options', label: '计算选项', icon: 'calc-options', group: '公式', size: 'small', requires: 'editable' },
   { id: 'recalc-workbook', label: '重算工作簿', icon: 'recalc', group: '公式', size: 'small', requires: 'editable' },
   { id: 'recalc-sheet', label: '计算工作表', icon: 'recalc', group: '公式', size: 'small', requires: 'editable' },
+  // —— 数据 ——
+  { id: 'reapply', label: '重新应用', icon: 'reapply', group: '数据', size: 'small' },
+  { id: 'remove-duplicates', label: '重复项', icon: 'remove-duplicates', group: '数据', size: 'large', requires: 'editable' },
+  { id: 'data-validation', label: '有效性', icon: 'data-validation', group: '数据', size: 'large', requires: 'editable' },
+  { id: 'dropdown-list', label: '下拉列表', icon: 'dropdown-list', group: '数据', size: 'large', requires: 'editable' },
+  { id: 'text-to-columns', label: '分列', icon: 'text-to-columns', group: '数据', size: 'large', requires: 'editable' },
   // —— 审阅 ——
   { id: 'comment', label: '批注', icon: 'comment', group: '审阅', size: 'large', requires: 'editable' },
   // —— 视图 ——
@@ -259,8 +265,9 @@ export const DEFAULT_RIBBON: RibbonConfig = {
       { id: 'calc', name: '计算', tools: ['calc-options', '/', 'recalc-workbook', 'recalc-sheet'] },
     ] },
     { id: 'data', name: '数据', editable: true, groups: [
-      { id: 'sortfilter', name: '排序和筛选', tools: ['sort', 'filter', 'clear-filter'] },
-      { id: 'tools', name: '数据工具', tools: ['pivot-table'] },
+      { id: 'pivot', name: '数据透视表', tools: ['pivot-table'] },
+      { id: 'sortfilter', name: '排序和筛选', tools: ['sort', 'filter', '/', 'clear-filter', 'reapply'] },
+      { id: 'datatools', name: '数据工具', tools: ['remove-duplicates', 'data-validation', 'dropdown-list', '/', 'text-to-columns', 'fill'] },
     ] },
     { id: 'review', name: '审阅', editable: true, groups: [
       { id: 'rev', name: '批注', tools: ['comment'] },

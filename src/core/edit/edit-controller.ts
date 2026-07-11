@@ -3,9 +3,11 @@
  * 发"前后完整快照"事件、暴露命令式编辑 API + 查询 API。组合进 ViewerController(非继承)。
  * 这是要求 5("一切都有 API/事件")的承重墙:UI/公式/导出都建在它上面。
  */
-import type { CellModel, CellStyle, CellStyleOverride, ColumnInfo, ConditionalRule, ImageAnchor, MergeRange, PageSetupModel, RowInfo, SheetBackground, SheetModel, WatermarkModel, WorkbookModel } from '../model/types'
+import type { CellModel, CellStyle, CellStyleOverride, ColumnInfo, ConditionalRule, DataValidationRule, ImageAnchor, MergeRange, PageSetupModel, RowInfo, SheetBackground, SheetModel, WatermarkModel, WorkbookModel } from '../model/types'
 import { cellKey } from '../model/types'
+import { deleteRows as deleteRowsMut } from '../model/structure'
 import type { CellValue } from '../model/data-access'
+import { getCellText } from '../model/data-access'
 import { buildCellSnapshot, type CellSnapshot } from '../model/snapshot'
 import { cloneWorkbook, restoreWorkbookInto } from '../model/clone'
 import { cloneImageAnchor, convertFloatToCellImage, convertCellImageToFloat, setCellValue, setCellModel, addImage, internStyle, restoreDimension, applyStyleOverride } from '../model/mutations'
@@ -591,6 +593,89 @@ export class EditController {
       this.markDirty()
     }
     return !!inv
+  }
+
+  // ---- 数据选项卡:数据有效性 authoring / 删除重复项 / 文本分列(均 cloneWorkbook 单次撤销)----
+
+  /** 从 dataValidationRules 派生渲染用的 dataValidations(list 型 range)+ dataValidationLists。 */
+  private syncValidationDerived(sheet: SheetModel): void {
+    const rules = sheet.dataValidationRules ?? []
+    sheet.dataValidations = rules.filter((r) => r.type === 'list').map((r) => ({ ...r.range }))
+    sheet.dataValidationLists = rules
+      .filter((r) => r.type === 'list' && (r.options?.length || 0) > 0)
+      .map((r) => ({ range: { ...r.range }, options: [...(r.options ?? [])] }))
+  }
+  /** 设/清区域数据有效性(rule=null 清除)。移除与 range 完全相同的旧规则,加新规则。单次撤销。 */
+  setDataValidation(rule: DataValidationRule | null, range: MergeRange): boolean {
+    if (!this.host.isEditingEnabled()) return false
+    const wb = this.host.getWorkbook()
+    const sheet = this.host.getSheet()
+    if (!wb || !sheet) return false
+    this.ensureBaseline()
+    const snap = cloneWorkbook(wb)
+    const same = (a: MergeRange, b: MergeRange) => a.top === b.top && a.left === b.left && a.bottom === b.bottom && a.right === b.right
+    const rules = (sheet.dataValidationRules ?? []).filter((r) => !same(r.range, range))
+    if (rule) rules.push({ ...rule, range: { ...range } })
+    sheet.dataValidationRules = rules
+    this.syncValidationDerived(sheet)
+    this.pushUndo({ kind: 'restore-wb', snapshot: snap })
+    this.markDirty()
+    this.host.onModelChange()
+    return true
+  }
+
+  /** 删除重复行:按 keyCols 组合判重,保留首次,删重复行(降序 deleteRows)。返回删除行数;单次撤销。 */
+  removeDuplicates(range: MergeRange, keyCols: number[], hasHeader: boolean): number {
+    if (!this.host.isEditingEnabled()) return 0
+    const wb = this.host.getWorkbook()
+    const sheet = this.host.getSheet()
+    if (!wb || !sheet) return 0
+    const d = this.host.getDate1904()
+    const cols = keyCols.length ? keyCols : Array.from({ length: range.right - range.left + 1 }, (_, i) => range.left + i)
+    const startRow = hasHeader ? range.top + 1 : range.top
+    const seen = new Set<string>()
+    const dupRows: number[] = []
+    for (let r = startRow; r <= range.bottom; r++) {
+      const key = cols.map((c) => getCellText(sheet, r, c, d)).join('')
+      if (seen.has(key)) dupRows.push(r)
+      else seen.add(key)
+    }
+    if (!dupRows.length) return 0
+    this.ensureBaseline()
+    const snap = cloneWorkbook(wb)
+    for (let i = dupRows.length - 1; i >= 0; i--) deleteRowsMut(sheet, dupRows[i], 1) // 降序删,索引不串
+    this.pushUndo({ kind: 'restore-wb', snapshot: snap })
+    this.markDirty()
+    this.host.onModelChange()
+    if (this.host.isRecalcEnabled()) this.refreshEngine()
+    return dupRows.length
+  }
+
+  /** 文本分列:把 range 单列每格按 delimiter 拆分,写入本行 col、col+1…(向右覆盖)。单次撤销。 */
+  textToColumns(range: MergeRange, delimiter: string): boolean {
+    if (!this.host.isEditingEnabled() || !delimiter) return false
+    const wb = this.host.getWorkbook()
+    const sheet = this.host.getSheet()
+    if (!wb || !sheet) return false
+    const col = range.left
+    const d = this.host.getDate1904()
+    let any = false
+    this.ensureBaseline()
+    const snap = cloneWorkbook(wb)
+    for (let r = range.top; r <= range.bottom; r++) {
+      const text = getCellText(sheet, r, col, d)
+      if (text === '') continue
+      const parts = text.split(delimiter)
+      if (parts.length <= 1) continue
+      parts.forEach((p, i) => setCellValue(sheet, r, col + i, p))
+      any = true
+    }
+    if (!any) { return false }
+    this.pushUndo({ kind: 'restore-wb', snapshot: snap })
+    this.markDirty()
+    this.host.onModelChange()
+    if (this.host.isRecalcEnabled()) this.refreshEngine()
+    return true
   }
 
   /** 给区域套样式覆盖(E5;跳过只读格)。返回是否有改动。前后 style 不同 → 发 cell-change。 */
