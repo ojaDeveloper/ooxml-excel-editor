@@ -47,7 +47,7 @@ const src = ref<File>() // 绑个 <input type="file" @change> 给它即可
 - 🗓 **日期序列号**:含 Excel 1900 闰年 bug、1904 系统
 - 🎨 **主题色 + tint**、indexed 调色板、合并单元格、边框(细/粗/虚/双线)、填充(纯色/图案/渐变)
 - 🌈 **条件格式**:色阶 / 数据条 / 图标集 / cellIs / top10 渲染;开 `conditionalFormat` 后可**新建/编辑/删除全 6 类规则**(工具栏入口 + API,导出回写 .xlsx)
-- 🖼 **图片 + 图表**(DrawingML → ECharts 近似还原)、**形状/文本框**、**迷你图**(sparklines)、**批注**、**数据验证**(列表型点格内箭头弹选可撤销;整数/小数/日期/文本长度等在编辑模式**拦截非法输入** + WPS 式出错/输入提示)、**自动筛选**样式
+- 🖼 **图片 + 图表**(DrawingML → ECharts 近似还原)、**形状/文本框**、**迷你图**(sparklines)、**批注**、**数据验证**(列表型点格内箭头弹选可撤销;整数/小数/日期/文本长度等在编辑模式**拦截非法输入** + 出错/输入提示)、**自动筛选**样式
 - 📌 **WPS 单元格内嵌图(DISPIMG)**:识别并展示 WPS 私有的"嵌在格里的图"(普通工具会缺图);编辑模式下支持**一键浮动 ⇄ 嵌入互转**。见 [WPS 单元格内嵌图](#wps-单元格内嵌图dispimg)
 - 🔍 **图片双击放大 + 下载原图**:网格里的图(内嵌图/浮动图)**双击**看全屏原图、下载原件 —— **只读 / 可编辑两种模式一致**(对齐 WPS「双击图看大图」),或右键「查看大图」。`imageLightbox` prop 控制(默认开),`openImageLightbox(src)` 命令式打开。〔1.16.0 起统一为**双击**触发;此前"只读模式单击即放大"与双击冲突且非 WPS 行为,已移除,单击仅选中。〕
 - 📋 **从 Excel/WPS 富粘贴**:`Ctrl+V` 解析剪贴板 HTML → 还原字体/颜色/填充/边框/对齐/合并单元格,整块单次撤销。**Excel/WPS 把格式放在 `<style>` 块的 CSS 类里(`<td class="xl65">`),解析时会把类规则合并进每格** —— 不只读内联 `style=`。**`Ctrl+V` 走 `paste` 事件拿原始 HTML**;`navigator.clipboard.read()`(右键菜单粘贴用)会**净化**删掉 `<style>`/注释,所以右键粘贴从 WPS 拿的格式不如 `Ctrl+V` 全。图片走多通道:data-uri `<img>` / **WPS VML `o:gfxdata`**(区域复制的内嵌图藏在 VML 里,是个 zip,解出来落格)/ 单图 blob / 拖文件;**数字格式**(日期/货币)也从 `mso-number-format` 解析还原,不再变成裸序列号。**注**:Excel 某些版本只给 `file:///` 本地路径的 `<img>`(浏览器读不到)而不带 `o:gfxdata`,那种区域图仍救不回。
@@ -59,7 +59,7 @@ const src = ref<File>() // 绑个 <input type="file" @change> 给它即可
 
 - 📤 **数据读取 API**:不必自己再解析 —— `getCellText`/`getSheetData`/`sheetToJSON`/`getRangeData`(独立函数 + 组件 ref 方法),值/显示文本可选,合并/日期/数字格式都处理好
 - ✏️ **编辑(可选,默认只读)**:开 `editable` 即可编辑 —— 单元格值 / 样式(粗体/对齐/填充)/ 列宽行高 / 浮动图片 / 增删行列;**撤销重做**(Ctrl+Z/Y)、**前后完整快照事件**、**脏状态 + 一键还原原件**;可换**公式引擎**自动重算依赖格;可注入**自定义编辑器**(下拉/日期/图片选择器);**导出回 .xlsx / JSON / CSV**(所见即所得)。见 [编辑](#编辑可选默认只读)
-- 🖼 **WPS 式浮动图编辑**(编辑模式):**插入图片**(工具栏「图片」→ 浮动式/嵌入到单元格 + 本地图片/批量插图;起点在光标格;初始尺寸按图片 **DPI 物理尺寸**算 + 上限,不再纯像素;**超大图(>1MB)插入前提示压缩**)、**移动/调整大小**(点选出 8 控制点拖拽,旋转后控制点命中仍准)、**旋转**(选中态旋转柄自由旋转 / 右键 90°)、**裁剪**(右键进裁剪模式,拖控制点裁剪)、右键菜单(嵌入到单元格 / 预览 / 重置大小 / 删除)。均入命令栈可撤销;三壳一致(交互全在框架无关 core,壳只转发事件)。**注**:旋转/裁剪当前为屏幕+模型,`.xlsx` 导出回写(`xfrm rot`/`srcRect`)列为后续。
+- 🖼 **浮动图编辑**(编辑模式):**插入图片**(工具栏「图片」→ 浮动式/嵌入到单元格 + 本地图片/批量插图;起点在光标格;初始尺寸按图片 **DPI 物理尺寸**算 + 上限,不再纯像素;**超大图(>1MB)插入前提示压缩**)、**移动/调整大小**(点选出 8 控制点拖拽,旋转后控制点命中仍准)、**旋转**(选中态旋转柄自由旋转 / 右键 90°)、**裁剪**(右键进裁剪模式,拖控制点裁剪)、右键菜单(嵌入到单元格 / 预览 / 重置大小 / 删除)。均入命令栈可撤销;三壳一致(交互全在框架无关 core,壳只转发事件)。**注**:旋转/裁剪当前为屏幕+模型,`.xlsx` 导出回写(`xfrm rot`/`srcRect`)列为后续。
 
 > 纯预览不需要公式引擎 —— .xlsx 缓存了公式结果,直接显示;仅开启**编辑 + 重算**时才用(可选 `hyperformula`)。详见 [EXCEL还原难点.md](./EXCEL还原难点.md)。
 
@@ -367,7 +367,7 @@ viewer.value.getRangeData(viewer.value.getSelection())  // 取"我选中的"区�
 | `cellImageFit` | `'fill' \| 'contain' \| 'cover'` | WPS 单元格内嵌图贴合方式(默认 `contain` 等比,与 WPS 渲染一致) |
 | `imageLightbox` | `boolean` | 图片点击放大灯箱(默认 `true`;只读单击图放大、编辑右键「查看大图」) |
 | `toolbar` | `false \| Array<string \| ToolbarItem>` | **切回旧扁平工具栏用**(1.16.0 起默认是 Ribbon,见下)。传一个工具 id 数组 → 旧单条扁平栏(如 `['find','filter','sort']`);`false` 不渲染工具栏。内置 id 见 [操作工具栏](EXTENDING.md#操作工具栏可配置--可插件--响应式);可混入自定义项 |
-| `ribbon` | `RibbonConfig` | **WPS 式分组 Ribbon(工具板块,1.16.0)** —— 选项卡 → 命名子组 → 工具,1:1 复刻 WPS 排版(大/小按钮混排、小按钮 `'/'` 强制两行、组名在底、组间竖分隔)。`{ sections: ToolSection[]; defaultSectionId? }`,`ToolSection = { id, name, editable, groups?: ToolGroup[] \| tools?: string[] }`,`ToolGroup = { id, name, tools: string[] }`(`tools` 里 `'/'`=换行、`'\|'`=竖分隔)。**★ 默认(既不传 `ribbon` 也不传 `:toolbar` 数组)= 内置 WPS 式 Ribbon `DEFAULT_RIBBON`(7 选项卡)** + 右侧齿轮设置面板(板块/组 CRUD + 勾选分配 + ↑↓ 重排,改动持久化);传自定义 `RibbonConfig` 覆盖默认布局。**想要旧扁平栏 → 显式传 `:toolbar` 数组**;`ribbon={false}`(React)/ `:ribbon="false"` 完全不渲染。工具 id 见 `TOOL_CATALOG`。三壳同名 |
+| `ribbon` | `RibbonConfig` | **分组 Ribbon(工具板块,1.16.0)** —— 选项卡 → 命名子组 → 工具,采用主流电子表格软件常见的分组排版(大/小按钮混排、小按钮 `'/'` 强制两行、组名在底、组间竖分隔)。`{ sections: ToolSection[]; defaultSectionId? }`,`ToolSection = { id, name, editable, groups?: ToolGroup[] \| tools?: string[] }`,`ToolGroup = { id, name, tools: string[] }`(`tools` 里 `'/'`=换行、`'\|'`=竖分隔)。**★ 默认(既不传 `ribbon` 也不传 `:toolbar` 数组)= 内置分组 Ribbon `DEFAULT_RIBBON`(7 选项卡)** + 右侧齿轮设置面板(板块/组 CRUD + 勾选分配 + ↑↓ 重排,改动持久化);传自定义 `RibbonConfig` 覆盖默认布局。**想要旧扁平栏 → 显式传 `:toolbar` 数组**;`ribbon={false}`(React)/ `:ribbon="false"` 完全不渲染。工具 id 见 `TOOL_CATALOG`。三壳同名 |
 | `ribbonPersistKey` | `string \| null` | Ribbon 板块布局持久化 key(localStorage,Ribbon 模式下生效 —— 含默认 Ribbon)。**缺省** = 用内置 key 存;传自定义字符串隔离多实例;传 **`null`** = 关闭持久化(设置面板改动仅当前会话)。⚠️ 关闭标记用 `null` 而非 `false`(避免 Vue 3 把含 `false` 的联合当 Boolean prop 误转) |
 | `plugins` | `ExcelPlugin[]` | 插件数组(`definePlugin` 打包 theme/cellStyle/transformModel/events/overlay/toolbar/setup);见 [插件](EXTENDING.md#插件-defineplugin) |
 | `openLinks` | `boolean` | 单击超链接是否自动打开(默认 `true`;`false` 只发 `@hyperlink` 事件,自己处理) |
@@ -579,6 +579,12 @@ npm run build:demo     # 构建 demo 站点
 ## License
 
 MIT
+
+## 商标与兼容性声明
+
+本项目是**独立的开源组件**,与 Microsoft、金山办公(WPS)等公司**无任何关联、赞助或背书**。所有代码、图标均为**自行从零实现**(clean-room),未复制任何第三方软件的源代码或美术资源。文中提及 "Excel""WPS""OOXML/DISPIMG" 等仅用于**描述文件格式兼容性与交互习惯的对齐**(为互操作目的),相关名称、商标归各自权利人所有。
+
+*This is an independent open-source component, **not affiliated with, sponsored, or endorsed by** Microsoft or Kingsoft (WPS). All code and icons are original, clean-room implementations; no third-party source code or assets are copied. References to "Excel", "WPS", "OOXML/DISPIMG" are **descriptive** — for file-format interoperability and UI-convention parity only. All trademarks belong to their respective owners.*
 
 ---
 
