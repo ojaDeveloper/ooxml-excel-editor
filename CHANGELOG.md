@@ -8,6 +8,14 @@
 >
 > **★ 默认即启用**:既不传 `ribbon` 也不传 `:toolbar` 数组时,**默认渲染内置 WPS 式 Ribbon `DEFAULT_RIBBON`(7 选项卡)**+ 齿轮设置面板。**想切回旧扁平工具栏 → 显式传 `:toolbar` 数组**(如 `['find','filter','sort']`);`ribbon={false}` / `:ribbon="false"` 完全不渲染。〔注:此前迭代中一度以"不传 = 旧扁平栏、零回归"为默认;本版按需求改为**默认开启 Ribbon**,旧栏改为显式 opt-in。〕
 
+### 新增 — 公式选项卡(函数库 + 计算组 + 插入函数对话框)
+
+- **函数库(只列我们支持的 75 个内置函数,按分类)**:`fn-insert`(插入函数 fx)/ `autosum`(求和)/ `fn-common`(常用)/ `fn-logical`(逻辑)/ `fn-text`(文本)/ `fn-datetime`(时间)/ `fn-lookup`(查找与引用)/ `fn-math`(数学和三角)/ `fn-more`(其他函数:统计+信息)。财务类无函数故省略。分类元数据 [`formula/builtin/catalog.ts`](./src/core/formula/builtin/catalog.ts)(`FUNCTION_CATEGORIES` + `parseSignature` + `functionMeta`;单测锁"无孤儿函数",全部 75 个函数都归了类)。
+- **插入函数对话框**(框架无关 [`insert-function-dialog-host.ts`](./src/core/viewer/insert-function-dialog-host.ts),三壳共用):左搜索 + 分类 + 函数列表(名 + 签名),右按签名**逐参数输入** + **实时结果预览**(复用内置 `parseFormula`/`evalAst` 无副作用求值,读模型已提交值)+ 拼出的公式;确定 → 插入活动格。`controller.openInsertFunctionDialog(name?)` + `ViewerApi`(三壳)。分类下拉点函数直接定位其参数态。
+- **计算组**:`calc-options`(计算选项 自动/手动)、`recalc-workbook`(重算工作簿)、`recalc-sheet`(计算工作表)。edit-controller 加 `calcMode`(**手动模式:编辑不级联重算**,待手动)+ `recalcAll(onlySheet?)`(引擎重灌整簿 → 写回全部公式格值,发 cell-change);`controller.recalcAll`/`recalcActiveSheet`/`get/setCalcMode` + `ViewerApi`。**auto 路径逐字不变,零回归**。
+- **顺带修**:`inferCell` 存的用户/程序化公式带前导 `=`(与解析层"不带 ="不一致),`CellSnapshot.editText` 容错处理(formula 已带 `=` 则不再补),消除公式栏/编辑器/插入函数出现 `==` 的隐患。
+- `DEFAULT_RIBBON` 公式选项卡重排为 函数库组 + 计算组(去掉原「格式」组;格式工具在开始 tab 仍在)。〔措辞对外已中性化,详见「商标与兼容性声明」;函数分类仅列本项目自研引擎支持的函数。〕
+
 ### 新增 — WPS 式分组 Ribbon(工具板块)
 
 - **概念**:板块(选项卡)= 一等实体(可自定义名字、随时新建、重新划分);板块内再分**命名子组**(剪贴板/字体/对齐/数字/样式/单元格/编辑…);工具是可被任意组引用的实体。**默认启用内置 `DEFAULT_RIBBON`**;传自定义 **`ribbon: RibbonConfig`**(三壳同名)覆盖布局;传 `:toolbar` 数组切回旧扁平栏。新增中性 `isRibbonMode(ribbon, toolbar)` 判定当前是否 Ribbon 模式(决定齿轮 + 持久化,含默认 Ribbon);`resolveRibbon` 输出加 `ribbonMode` 字段;`DEFAULT_RIBBON` 从 [`ribbon-types.ts`](./src/components/ribbon-types.ts) 导出,三 demo 的 `DEMO_RIBBON` 即从此再导出(单一数据源不漂移)。
@@ -135,7 +143,7 @@
 
 ### 测试 / 文档
 
-- 单测 +59(`ribbon-types` 25 / `toolbar-builtins` 6 / `ribbon-persist` 8 / `page-setup` 6 含背景命令+zip 回注 / `fill-upgrade` 14 公式偏移+序列);**深化再 +19**(`toolbar-builtins` 画廊/粘贴/下划线/图片 +5 / `xlsx-writer` 双下划线往返 +1 / `flash-fill` 10 / `page-setup` 背景重排映射 +1 / `ribbon-types` 默认 Ribbon+isRibbonMode +2),共 **522** →(内嵌图/编辑写入层修复 +8;页面选项卡批 A `toolbar-builtins` WPS 页面下拉 +2;批 B `pagesetup` 打印选项 parse +1 / `xlsx-writer` printOptions 往返 +1;冻结 `freeze-header` 智能识别 +5)**539 全过**(+ `size-estimate` 4 / `image-dpi` 7);e2e:[`ribbon.e2e.ts`](./e2e/ribbon.e2e.ts) 含 Ctrl+E 快速填充 / 默认即 Ribbon / 常规 tab 切编辑模式同步 / 粘贴 tab 配置 / 标题栏文件信息 / **WPS 浮动图全套**(插入·右键菜单·resize·压缩提示·旋转·裁剪·冻结拖出·冻结拖入不裁·**内嵌图格双击不进编辑**·**公式/数值格双击播种可编辑串**)·**页面选项卡 WPS 独立下拉**(方向/纸张/页边距/缩放直接生效)·**打印网格线/行号列标切换**·**打印预览浮层(只读可用)**·**冻结 WPS 6 项动态标签 + 悬停高亮预览**,[`image-lightbox.e2e.ts`](./e2e/image-lightbox.e2e.ts) 加**双击图全屏(只读+可编辑两模式)**,全套 **220 e2e 全绿**。三壳 typecheck + build 全绿;**10 个浮动图 `ViewerApi` 方法三壳(Vue3/React/Vue2)绑定齐**。README / EXTENDING 同步。
+- 单测 +59(`ribbon-types` 25 / `toolbar-builtins` 6 / `ribbon-persist` 8 / `page-setup` 6 含背景命令+zip 回注 / `fill-upgrade` 14 公式偏移+序列);**深化再 +19**(`toolbar-builtins` 画廊/粘贴/下划线/图片 +5 / `xlsx-writer` 双下划线往返 +1 / `flash-fill` 10 / `page-setup` 背景重排映射 +1 / `ribbon-types` 默认 Ribbon+isRibbonMode +2),共 **522** →(内嵌图/编辑写入层修复 +8;页面选项卡批 A `toolbar-builtins` WPS 页面下拉 +2;批 B `pagesetup` 打印选项 parse +1 / `xlsx-writer` printOptions 往返 +1;冻结 `freeze-header` 智能识别 +5;公式选项卡 `catalog` 分类/签名 +5)**544 全过**(+ `size-estimate` 4 / `image-dpi` 7);e2e:[`ribbon.e2e.ts`](./e2e/ribbon.e2e.ts) 含 Ctrl+E 快速填充 / 默认即 Ribbon / 常规 tab 切编辑模式同步 / 粘贴 tab 配置 / 标题栏文件信息 / **WPS 浮动图全套**(插入·右键菜单·resize·压缩提示·旋转·裁剪·冻结拖出·冻结拖入不裁·**内嵌图格双击不进编辑**·**公式/数值格双击播种可编辑串**)·**页面选项卡 WPS 独立下拉**(方向/纸张/页边距/缩放直接生效)·**打印网格线/行号列标切换**·**打印预览浮层(只读可用)**·**冻结 WPS 6 项动态标签 + 悬停高亮预览**·**公式选项卡插入函数对话框(逐参+实时预览+插入)+ 计算选项手动/重算**,[`image-lightbox.e2e.ts`](./e2e/image-lightbox.e2e.ts) 加**双击图全屏(只读+可编辑两模式)**,全套 **221 e2e 全绿**。三壳 typecheck + build 全绿;**10 个浮动图 `ViewerApi` 方法三壳(Vue3/React/Vue2)绑定齐**。README / EXTENDING 同步。
 
 ## [1.15.2] - 2026-06-25
 

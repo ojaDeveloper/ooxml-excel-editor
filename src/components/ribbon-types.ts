@@ -187,6 +187,18 @@ export const TOOL_CATALOG: ToolMeta[] = [
   { id: 'print-area', label: '打印区域', icon: 'print-area', group: '页面', size: 'small', requires: 'editable' },
   { id: 'page-breaks', label: '分页符', icon: 'page-breaks', group: '页面', size: 'small', requires: 'editable' },
   { id: 'background', label: '背景图片', icon: 'background', group: '页面', size: 'large', requires: 'editable' },
+  // —— 公式 ——
+  { id: 'fn-insert', label: '插入函数', icon: 'fx', group: '公式', size: 'large', requires: 'editable' },
+  { id: 'fn-common', label: '常用', icon: 'function', group: '公式', size: 'large', requires: 'editable' },
+  { id: 'fn-logical', label: '逻辑', icon: 'function', group: '公式', size: 'large', requires: 'editable' },
+  { id: 'fn-text', label: '文本', icon: 'function', group: '公式', size: 'large', requires: 'editable' },
+  { id: 'fn-datetime', label: '时间', icon: 'function', group: '公式', size: 'large', requires: 'editable' },
+  { id: 'fn-lookup', label: '查找与引用', icon: 'function', group: '公式', size: 'large', requires: 'editable' },
+  { id: 'fn-math', label: '数学和三角', icon: 'function', group: '公式', size: 'large', requires: 'editable' },
+  { id: 'fn-more', label: '其他函数', icon: 'function', group: '公式', size: 'large', requires: 'editable' },
+  { id: 'calc-options', label: '计算选项', icon: 'calc-options', group: '公式', size: 'small', requires: 'editable' },
+  { id: 'recalc-workbook', label: '重算工作簿', icon: 'recalc', group: '公式', size: 'small', requires: 'editable' },
+  { id: 'recalc-sheet', label: '计算工作表', icon: 'recalc', group: '公式', size: 'small', requires: 'editable' },
   // —— 审阅 ——
   { id: 'comment', label: '批注', icon: 'comment', group: '审阅', size: 'large', requires: 'editable' },
   // —— 视图 ——
@@ -243,8 +255,8 @@ export const DEFAULT_RIBBON: RibbonConfig = {
       { id: 'pageout', name: '输出', tools: ['export'] },
     ] },
     { id: 'formula', name: '公式', editable: true, groups: [
-      { id: 'func', name: '函数库', tools: ['autosum'] },
-      { id: 'fmt', name: '格式', tools: ['number-format', '/', 'currency', 'percent', 'comma'] },
+      { id: 'func', name: '函数库', tools: ['fn-insert', 'autosum', 'fn-common', 'fn-logical', 'fn-text', 'fn-datetime', 'fn-lookup', 'fn-math', 'fn-more'] },
+      { id: 'calc', name: '计算', tools: ['calc-options', '/', 'recalc-workbook', 'recalc-sheet'] },
     ] },
     { id: 'data', name: '数据', editable: true, groups: [
       { id: 'sortfilter', name: '排序和筛选', tools: ['sort', 'filter', 'clear-filter'] },

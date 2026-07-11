@@ -226,5 +226,9 @@ export const FUNCTION_SIGNATURES: Record<string, string> = {
   UPPER: 'UPPER(文本)', LOWER: 'LOWER(文本)', TRIM: 'TRIM(文本)', SUBSTITUTE: 'SUBSTITUTE(文本, 旧, 新)', FIND: 'FIND(子串, 文本, [起始])', SEARCH: 'SEARCH(子串, 文本, [起始])',
   DATE: 'DATE(年, 月, 日)', YEAR: 'YEAR(序列值)', MONTH: 'MONTH(序列值)', DAY: 'DAY(序列值)', TODAY: 'TODAY()', NOW: 'NOW()', WEEKDAY: 'WEEKDAY(序列值)', DAYS: 'DAYS(结束, 开始)',
   ISNUMBER: 'ISNUMBER(值)', ISTEXT: 'ISTEXT(值)', ISBLANK: 'ISBLANK(值)', ISERROR: 'ISERROR(值)', ISNA: 'ISNA(值)',
+  // 补全其余(插入函数对话框逐参渲染用):
+  SIGN: 'SIGN(数值)', XOR: 'XOR(逻辑1, …)', VALUE: 'VALUE(文本)', PROPER: 'PROPER(文本)', REPT: 'REPT(文本, 次数)', EXACT: 'EXACT(文本1, 文本2)', TEXT: 'TEXT(值, 格式)',
+  ISLOGICAL: 'ISLOGICAL(值)', ISEVEN: 'ISEVEN(数值)', ISODD: 'ISODD(数值)', NA: 'NA()', TRUE: 'TRUE()', FALSE: 'FALSE()', ROWS: 'ROWS(数组)', COLUMNS: 'COLUMNS(数组)',
+  COUNTBLANK: 'COUNTBLANK(区域)',
 }
 void numToStr

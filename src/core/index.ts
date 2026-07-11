@@ -132,6 +132,8 @@ export type { FormulaEngine, FormulaEngineFactory, DirtyCell } from './formula/e
 // `defaultFormulaEngineFactory` 保留为 HyperFormula 别名(向后兼容显式注入它的旧代码)。
 export { builtinFormulaEngineFactory, BuiltinFormulaEngine } from './formula/builtin'
 export { FUNCTION_NAMES } from './formula/builtin/functions'
+// 函数分类目录(公式选项卡 / 插入函数对话框用;只覆盖内置引擎支持的函数)
+export { FUNCTION_CATEGORIES, functionMeta, parseSignature, type FunctionCategory, type FunctionMeta } from './formula/builtin/catalog'
 export { defaultFormulaEngineFactory, defaultFormulaEngineFactory as hyperFormulaEngineFactory } from './formula/hyperformula-adapter'
 export { shiftFormulaRefs, rewriteWorkbookFormulas } from './formula/refs'
 export type { ShiftSpec, ShiftAxis } from './formula/refs'

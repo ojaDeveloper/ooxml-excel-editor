@@ -10,6 +10,7 @@ import type { ResolvedToolbarItem } from './toolbar-types'
 import { TOOLBAR_ICONS } from './toolbar-icons'
 import type { ViewerController } from '@/core/viewer/controller'
 import { colIndexToLetters } from '@/core/layout/grid-metrics'
+import { FUNCTION_CATEGORIES, functionMeta } from '@/core/formula/builtin/catalog'
 import { DEFAULT_PASTE_BEHAVIOR, PASTE_PRESET_VALUES_ONLY, type PasteBehavior } from '@/core/edit/paste-behavior'
 
 /** 选择性粘贴预设(WPS 粘贴 ▾)。 */
@@ -41,6 +42,8 @@ export const STYLE_TOOL_IDS = new Set([
   'align-left', 'align-center', 'align-right', 'valign', 'align-top', 'align-middle', 'align-bottom',
   'merge-cells', 'indent-inc', 'indent-dec', 'cells',
   'percent', 'comma', 'currency', 'decimal-inc', 'decimal-dec', 'autosum', 'comment',
+  'fn-insert', 'fn-common', 'fn-logical', 'fn-text', 'fn-datetime', 'fn-lookup', 'fn-math', 'fn-more',
+  'calc-options', 'recalc-workbook', 'recalc-sheet',
   'fill', 'flash-fill', 'cell-styles', 'table-styles', 'convert', 'image',
   'print-preview',
   'page-setup', 'page-margins', 'page-orientation', 'paper-size', 'print-scale', 'print-titles',
@@ -217,6 +220,46 @@ export function buildStyleTool(id: string, ctx: StyleToolCtx): ResolvedToolbarIt
           bi({ id: 'sum-min', label: '最小值', onClick: () => ctrl?.autoSumSelection('min') }),
         ],
       })
+    // ---- 公式选项卡:函数库(点函数 → 插入函数对话框)----
+    case 'fn-insert':
+      return bi({ id, iconSvg: I('fx'), label: '插入函数', title: '插入函数(选函数 + 逐参填写 + 结果预览)', disabled: disE, onClick: () => ctrl?.openInsertFunctionDialog() })
+    case 'fn-common': case 'fn-logical': case 'fn-text': case 'fn-datetime': case 'fn-lookup': case 'fn-math': {
+      const key = id.slice(3) // fn-xxx → xxx
+      const cat = FUNCTION_CATEGORIES.find((c) => c.key === key)
+      return bi({
+        id, iconSvg: I('function'), label: cat?.name ?? id, title: `${cat?.name ?? ''} 函数`, disabled: disE,
+        items: (cat?.fns ?? []).map((n) => bi({ id: `${key}-${n}`, label: n, title: functionMeta(n).signature, onClick: () => ctrl?.openInsertFunctionDialog(n) })),
+      })
+    }
+    case 'fn-more': {
+      const stat = FUNCTION_CATEGORIES.find((c) => c.key === 'stat')
+      const info = FUNCTION_CATEGORIES.find((c) => c.key === 'info')
+      return bi({
+        id, iconSvg: I('function'), label: '其他函数', title: '统计 / 信息 函数', disabled: disE,
+        items: [
+          bi({ id: 'more-hdr-stat', label: '统计', disabled: true }),
+          ...(stat?.fns ?? []).map((n) => bi({ id: `stat-${n}`, label: n, title: functionMeta(n).signature, onClick: () => ctrl?.openInsertFunctionDialog(n) })),
+          bi({ id: 'more-sep', type: 'separator' }),
+          bi({ id: 'more-hdr-info', label: '信息', disabled: true }),
+          ...(info?.fns ?? []).map((n) => bi({ id: `info-${n}`, label: n, title: functionMeta(n).signature, onClick: () => ctrl?.openInsertFunctionDialog(n) })),
+        ],
+      })
+    }
+    // ---- 公式选项卡:计算 ----
+    case 'calc-options': {
+      const mode = ctrl?.getCalcMode() ?? 'auto'
+      return bi({
+        id, iconSvg: I('calc-options'), label: '计算选项', title: '自动 / 手动 计算', disabled: disE, showLabel: true,
+        items: [
+          bi({ id: 'calc-auto', label: '自动', active: mode === 'auto', onClick: () => ctrl?.setCalcMode('auto') }),
+          bi({ id: 'calc-manual', label: '手动(编辑后需手动重算)', active: mode === 'manual', onClick: () => ctrl?.setCalcMode('manual') }),
+        ],
+      })
+    }
+    case 'recalc-workbook':
+      return bi({ id, iconSvg: I('recalc'), label: '重算工作簿', title: '重算所有公式(需开启公式重算)', disabled: disE, showLabel: true, onClick: () => ctrl?.recalcAll() })
+    case 'recalc-sheet':
+      return bi({ id, iconSvg: I('recalc'), label: '计算工作表', title: '只重算当前工作表', disabled: disE, showLabel: true, onClick: () => ctrl?.recalcActiveSheet() })
     case 'freeze': {
       const fz = ctrl?.getFreezeState?.()
       const frozen = !!(fz && (fz.frozenRows || fz.frozenCols))

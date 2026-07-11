@@ -41,10 +41,10 @@ export function buildCellSnapshot(sheet: SheetModel, row: number, col: number, d
   const style = getCellStyle(sheet, row, col)
   const raw = live && live.type !== 'empty' ? live.raw : null
   const text = cellDisplayText(live, style, date1904)
-  // 可编辑串:公式 → '='+formula、数值 → 原始数字串(不带货币/千分位,免被当文本)、
-  // 布尔 → TRUE/FALSE、其余 → 显示文本。规则与 controller.getCellEditString 同源。
+  // 可编辑串:公式 → '='+formula(容错:formula 可能已带前导 '=',如用户输入/程序化插入,避免出现 '==')、
+  // 数值 → 原始数字串(不带货币/千分位,免被当文本)、布尔 → TRUE/FALSE、其余 → 显示文本。规则与 getCellEditString 同源。
   const editText = live?.formula
-    ? '=' + live.formula
+    ? (live.formula[0] === '=' ? live.formula : '=' + live.formula)
     : typeof raw === 'number'
       ? String(raw)
       : typeof raw === 'boolean'

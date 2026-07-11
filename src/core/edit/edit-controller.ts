@@ -143,6 +143,8 @@ export class EditController {
   private engine: FormulaEngine | null = null
   private engineFor: WorkbookModel | null = null // 引擎对应哪个 workbook
   private warming = false
+  /** 计算模式(公式选项卡「计算选项」):auto=编辑即级联重算;manual=编辑不重算,待「重算工作簿/工作表」。 */
+  private calcMode: 'auto' | 'manual' = 'auto'
   // 粘贴行为(默认覆盖式 1:1;经 setPasteBehavior / :paste-behavior prop 改;右键选择性粘贴逐次覆盖)
   private pasteBehavior: PasteBehavior = DEFAULT_PASTE_BEHAVIOR
 
@@ -200,6 +202,43 @@ export class EditController {
   /** 公式引擎是否已就绪(异步 warm 完成且对应当前簿);未开重算恒 false。 */
   isRecalcReady(): boolean {
     return this.engineReady()
+  }
+
+  /** 计算模式:auto / manual(公式选项卡「计算选项」)。 */
+  getCalcMode(): 'auto' | 'manual' {
+    return this.calcMode
+  }
+  setCalcMode(mode: 'auto' | 'manual'): void {
+    this.calcMode = mode
+  }
+
+  /**
+   * 全量重算(公式选项卡「重算工作簿」)：引擎重灌整簿 → 把每个公式格算出的值写回模型。
+   * `onlySheet` 给定则只写回该表(仍全簿求值以保跨表引用)。未开重算/引擎未就绪 → 返 false。
+   */
+  recalcAll(onlySheet?: number): boolean {
+    if (!this.engineReady()) return false
+    const wb = this.host.getWorkbook()!
+    const d = this.host.getDate1904()
+    this.engine!.setSheets(wb) // 全量重灌 + 求值(含跨表)
+    for (let si = 0; si < wb.sheets.length; si++) {
+      if (onlySheet != null && si !== onlySheet) continue
+      const sheet = wb.sheets[si]
+      for (const cell of sheet.cells.values()) {
+        if (cell.type !== 'formula') continue
+        const v = this.engine!.getValue(si, cell.row, cell.col)
+        if (cell.raw === v) continue
+        const before = si === this.host.getActiveSheetIndex() ? buildCellSnapshot(sheet, cell.row, cell.col, d) : null
+        cell.raw = v as never
+        if (before) this.host.emit('cell-change', { before, after: buildCellSnapshot(sheet, cell.row, cell.col, d), source: 'api' } satisfies CellChangePayload)
+      }
+    }
+    this.host.onModelChange()
+    return true
+  }
+  /** 只重算当前活动表(「计算工作表」)。 */
+  recalcActiveSheet(): boolean {
+    return this.recalcAll(this.host.getActiveSheetIndex())
   }
 
   // ---- 状态查询 ----
@@ -1132,7 +1171,7 @@ export class EditController {
     // set-style 不改内容(只改 styleId)→ 跳过重算,省引擎往返。
     let deps: CellPos[] = []
     let depBefore: CellSnapshot[] = []
-    if (cmd.kind !== 'set-style' && this.engineReady()) {
+    if (cmd.kind !== 'set-style' && this.engineReady() && this.calcMode === 'auto') {
       const wb = this.host.getWorkbook()!
       const si = this.host.getActiveSheetIndex()
       const dirty = collectDirty(this.engine!, wb, si, affected)

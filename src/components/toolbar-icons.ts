@@ -123,6 +123,14 @@ export const TOOLBAR_ICONS: Record<string, string> = {
   'table-styles': '<rect x="3" y="4" width="18" height="16" rx="1"/><rect x="3" y="4" width="18" height="4" fill="currentColor" stroke="none" opacity="0.85"/><rect x="3" y="12" width="18" height="4" fill="currentColor" stroke="none" opacity="0.2"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/>',
   // 转换(双向箭头)
   convert: '<path d="M4 8h13"/><path d="M14 5l3 3-3 3"/><path d="M20 16H7"/><path d="M10 13l-3 3 3 3"/>',
+  // 插入函数(fx)
+  fx: '<text x="2" y="17" font-size="14" font-style="italic" font-family="Georgia,serif" fill="currentColor" stroke="none">fx</text>',
+  // 函数库(花括号)
+  function: '<path d="M8 4c-2 0-3 1-3 4v2c0 1-1 2-2 2 1 0 2 1 2 2v2c0 3 1 4 3 4"/><path d="M16 4c2 0 3 1 3 4v2c0 1 1 2 2 2-1 0-2 1-2 2v2c0 3-1 4-3 4"/>',
+  // 计算选项(计算器)
+  'calc-options': '<rect x="4" y="3" width="16" height="18" rx="1.5"/><rect x="7" y="6" width="10" height="3" rx="0.5"/><path d="M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01M16 17h.01"/>',
+  // 重算(双向循环箭头)
+  recalc: '<path d="M20 11a8 8 0 0 0-14-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14 4.9L20 16"/><path d="M20 20v-4h-4"/>',
   // 打印预览(纸 + 放大镜)
   'print-preview': '<path d="M5 3h9l4 4v6" fill="none"/><path d="M14 3v4h4"/><path d="M5 3v18h6"/><circle cx="16" cy="17" r="3.2"/><line x1="18.4" y1="19.4" x2="21" y2="22"/>',
   // 页面设置(纸 + 页边距框)

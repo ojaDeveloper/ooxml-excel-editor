@@ -54,6 +54,10 @@ import { writeClipboard } from '../edit/clipboard-write'
 import { type PasteBehavior, DEFAULT_PASTE_BEHAVIOR, PASTE_PRESET_VALUES_ONLY } from '../edit/paste-behavior'
 import { LightboxHost } from './lightbox-host'
 import { PrintPreviewDialogHost } from './print-preview-dialog-host'
+import { InsertFunctionDialogHost } from './insert-function-dialog-host'
+import { parseFormula } from '../formula/builtin/parse'
+import { evalAst, type RefResolver } from '../formula/builtin/eval'
+import { scalarOf, isErr } from '../formula/builtin/values'
 import type { CellEditorContext, EditorCommitValue, EditorResolver } from '../edit/editor-context'
 import { defaultCellEditor } from '../edit/default-editor'
 import { CanvasRenderer, type CellImageFit, type RendererOptions, type ViewState } from '../render/canvas-renderer'
@@ -238,6 +242,7 @@ export class ViewerController {
   private menuHost = new ContextMenuHost()
   private lightbox = new LightboxHost()
   private printPreview = new PrintPreviewDialogHost()
+  private insertFnDialog = new InsertFunctionDialogHost()
   private pivotDialog = new PivotDialogHost()
   private pivotPanel = new PivotFieldPanelHost()
   private pasteConfigDialog = new PasteConfigDialogHost()
@@ -652,6 +657,7 @@ export class ViewerController {
     this.menuHost.dispose()
     this.lightbox.dispose()
     this.printPreview.dispose()
+    this.insertFnDialog.dispose()
     this.pivotDialog.dispose()
     this.pivotPanel.dispose()
     this.pasteConfigDialog.dispose()
@@ -3600,6 +3606,57 @@ export class ViewerController {
     const tc = sel.bottom > sel.top ? sel.left : sel.right + 1
     return this.editCell(tr, tc, `=${FN}(${range})`)
   }
+  // ---- 公式选项卡:插入函数对话框 + 计算 ----
+  /** 预览一条公式串的结果(读模型已提交值,内置引擎无副作用求值;供插入函数对话框实时预览)。 */
+  private previewFormula(formula: string): string {
+    try {
+      const ast = parseFormula(formula)
+      const wb = this.workbook
+      const cur = this.sheet
+      const resolver: RefResolver = {
+        getCell: (sheetName, row, col) => {
+          const sheet = sheetName == null ? cur : wb?.sheets.find((s) => (s.name || '') === sheetName) ?? null
+          const cell = sheet?.cells.get(cellKey(row, col))
+          if (!cell || cell.type === 'empty') return null
+          const raw = cell.raw
+          return typeof raw === 'number' || typeof raw === 'string' || typeof raw === 'boolean' ? raw : null
+        },
+      }
+      const v = scalarOf(evalAst(ast, resolver))
+      if (isErr(v)) return v.code
+      if (v === null) return ''
+      if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
+      return String(v)
+    } catch {
+      return '#ERROR'
+    }
+  }
+  /** 打开「插入函数」对话框(presetName 直接定位某函数);确定 → 插入活动格。需 editable。 */
+  openInsertFunctionDialog(presetName?: string): boolean {
+    if (!this.editCfg.editable) return false
+    const a = this.selActive ?? { row: 0, col: 0 }
+    this.insertFnDialog.show({
+      presetName,
+      preview: (f) => this.previewFormula(f),
+      onInsert: (formula) => { this.editCell(a.row, a.col, formula); this.selectCell(a.row, a.col) },
+    })
+    return true
+  }
+  /** 全量重算(公式选项卡「重算工作簿」)。未开重算/引擎未就绪 → false。 */
+  recalcAll(): boolean {
+    const ok = this.edit.recalcAll()
+    if (ok) this.render()
+    return ok
+  }
+  /** 只重算当前工作表(「计算工作表」)。 */
+  recalcActiveSheet(): boolean {
+    const ok = this.edit.recalcActiveSheet()
+    if (ok) this.render()
+    return ok
+  }
+  /** 计算模式(「计算选项」自动/手动)。 */
+  getCalcMode(): 'auto' | 'manual' { return this.edit.getCalcMode() }
+  setCalcMode(mode: 'auto' | 'manual'): void { this.edit.setCalcMode(mode) }
   /** 隐藏/显示选区所在行(WPS 行和列 ▾)。非撤销(可再"显示"还原)。 */
   setSelectionRowsHidden(hidden: boolean): boolean {
     const sel = this.getSelection()

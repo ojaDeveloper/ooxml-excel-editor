@@ -282,6 +282,15 @@ export interface ViewerApi {
   convertSelection(mode: 'text-to-number' | 'number-to-text'): boolean
   /** 求和/统计:把 =FN(选区) 写到选区下方/右侧格(fn=sum/average/count/max/min)。 */
   autoSumSelection(fn?: 'sum' | 'average' | 'count' | 'max' | 'min'): boolean
+  /** 打开「插入函数」对话框(公式选项卡;presetName 直接定位某函数)。需 editable。 */
+  openInsertFunctionDialog(presetName?: string): boolean
+  /** 全量重算(公式选项卡「重算工作簿」)。未开重算/引擎未就绪 → false。 */
+  recalcAll(): boolean
+  /** 只重算当前工作表(「计算工作表」)。 */
+  recalcActiveSheet(): boolean
+  /** 计算模式(「计算选项」):auto=编辑即重算 / manual=待手动重算。 */
+  getCalcMode(): 'auto' | 'manual'
+  setCalcMode(mode: 'auto' | 'manual'): void
   /** 剪切(复制 + 清内容)。 */
   cutSelection(): Promise<boolean>
   /** 清除选区格式(不删值)。 */

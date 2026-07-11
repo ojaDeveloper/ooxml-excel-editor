@@ -608,6 +608,50 @@ test.describe('WPS 式选项卡 Ribbon(工具板块 · 分组面板)', () => {
     await expect.poll(async () => (await v()).frozenCols).toBe(0)
   })
 
+  test('公式组:插入函数对话框(选函数→逐参→实时预览→插入)+ 计算选项手动/重算', async ({ page }) => {
+    await page.setViewportSize({ width: 1680, height: 860 })
+    await loadSample(page)
+    await page.getByRole('checkbox', { name: 'Ribbon' }).check()
+    await page.getByRole('checkbox', { name: '编辑模式' }).check()
+    await page.locator('.ribbon-tabs').getByRole('tab', { name: '公式' }).click()
+    const panel = page.locator('.ribbon-panel')
+
+    // 数学和三角 ▾ → SUM → 对话框
+    await panel.locator('.rb-btn').filter({ hasText: '数学和三角' }).click()
+    await page.locator('.tb-menu button').filter({ hasText: /^SUM/ }).first().click()
+    const card = page.locator('.ooxml-insertfn-card')
+    await expect(card).toBeVisible()
+    // 逐参填 B3:B7 → 实时预览 8385(单价合计)+ 公式
+    await card.locator('[data-arg="0"]').fill('B3:B7')
+    await expect.poll(async () => (await card.locator('[data-preview]').textContent())?.trim()).toBe('8385')
+    await expect(card.locator('[data-formula]')).toHaveText('=SUM(B3:B7)')
+    // 确定 → 活动格插入 =SUM(不出现 ==)
+    await card.locator('[data-ok]').click()
+    await expect(card).toBeHidden()
+    const edit = await page.evaluate(() => (window as any).__excelViewer.getCellEditString())
+    expect(edit).toMatch(/^=SUM\(/)
+    expect(edit.startsWith('==')).toBe(false)
+
+    // 插入函数(fx)→ 选函数态(picker)可搜索
+    await panel.locator('.rb-btn[title^="插入函数"]').click()
+    await expect(card).toBeVisible()
+    await card.locator('[data-search]').fill('vlook')
+    await expect(card.locator('[data-fn="VLOOKUP"]')).toBeVisible()
+    await page.keyboard.press('Escape')
+
+    // 计算选项 → 手动:编辑源格 → 依赖公式不变;重算工作簿 → 变
+    const recalcReady = await page.evaluate(() => (window as any).__excelViewer.isRecalcReady?.())
+    if (recalcReady) {
+      await panel.getByRole('button', { name: /计算选项/ }).click()
+      await page.locator('.tb-menu').getByRole('button', { name: /手动/ }).click()
+      const d3Before = await page.evaluate(() => (window as any).__excelViewer.getCellValue(2, 3)) // 金额 D3=B3*C3
+      await page.evaluate(() => (window as any).__excelViewer.editCell(2, 1, 9999)) // 单价 B3=9999
+      expect(await page.evaluate(() => (window as any).__excelViewer.getCellValue(2, 3)), '手动:D3 未级联').toBe(d3Before)
+      await panel.getByRole('button', { name: /重算工作簿/ }).click()
+      await expect.poll(async () => page.evaluate(() => (window as any).__excelViewer.getCellValue(2, 3))).toBe(9999 * 120)
+    }
+  })
+
   test('页面组:打印预览 → 弹分页预览浮层(页图 + 页码 + 打印/关闭);只读也可用(批 B)', async ({ page }) => {
     await page.setViewportSize({ width: 1680, height: 820 })
     await loadSample(page) // 不勾编辑模式:打印预览只读可用

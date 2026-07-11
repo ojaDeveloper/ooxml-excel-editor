@@ -512,6 +512,8 @@ const myEditor: EditorResolver = (cell, pos) => {
 
 开 `:recalc` 后,编辑公式格或被公式引用的格 → 依赖格**自动级联重算**,每个变动都发 `cell-change`(`source: 'api'|'ui'|'undo'|'redo'`)。
 
+**公式选项卡(1.16.0)**:分组 Ribbon 的「公式」选项卡按分类列出**内置引擎支持的函数**(逻辑/文本/时间/查找与引用/数学和三角/统计/信息;分类元数据 `FUNCTION_CATEGORIES`/`functionMeta` 从 `/core` 导出)。**插入函数对话框**(`openInsertFunctionDialog(name?)`):搜索 + 分类选函数 → 按签名逐参数填写 → **实时结果预览** → 插入活动格。**计算组**:`setCalcMode('auto'|'manual')`(手动模式编辑不级联,待手动)、`recalcAll()`(重算工作簿)、`recalcActiveSheet()`(重算当前表)。
+
 **默认引擎(1.14.0 起)= 内置 MIT 引擎**:从零实现的解析 + 求值 + 依赖图 + 拓扑级联 + 循环检测,**零依赖、无 GPL**,覆盖日常 ~60 个常用函数(SUM/AVERAGE/IF/IFERROR/VLOOKUP/INDEX/MATCH/SUMIF/COUNTIF/ROUND/LEFT/MID/CONCAT/DATE/TODAY… 见 `FUNCTION_NAMES` 导出)。函数集比 HyperFormula 小,但日常足够。
 
 需要更全覆盖:`:formula-engine="hyperFormulaEngineFactory"` 注入 **HyperFormula**(可选 peer `npm i hyperformula`,GPL-3.0/商业双授权,~395 函数),或注入自研引擎(实现 `FormulaEngine` 接口)。`isRecalcReady()` 查引擎是否就绪。**打开文件的显示值与引擎无关**(读原件缓存结果),引擎只在编辑后重算时介入。
