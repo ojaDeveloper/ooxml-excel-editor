@@ -2,6 +2,7 @@
 
 > 给**二开者**看的地图:包怎么分、core 怎么分层、数据怎么流、加功能改哪。
 > 调用方文档看 [README](./README.md);贡献流程看 [CONTRIBUTING](./CONTRIBUTING.md);三壳 1:1 复刻原则看 [CLAUDE.md](./CLAUDE.md) 第 7 中心原则。
+> **编辑内存模型 + 全流程数据流专题**(单一 `WorkbookModel` → 多格式 + 撤回,含 headless/JSON 出入口):[docs/编辑内存模型与数据流.md](./docs/编辑内存模型与数据流.md)。
 
 ## 一句话
 
