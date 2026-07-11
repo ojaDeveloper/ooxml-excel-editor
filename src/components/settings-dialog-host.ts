@@ -14,6 +14,7 @@ import type { ToolSection, ToolMeta } from './ribbon-types'
 import { isSeparatorId } from './ribbon-types'
 import { type PasteBehavior, DEFAULT_PASTE_BEHAVIOR, PASTE_PRESET_VALUES_ONLY, resolvePasteBehavior } from '@/core/edit/paste-behavior'
 import { PASTE_BEHAVIOR_FIELDS } from '@/core/viewer/paste-config-host'
+import { KEYBOARD_SHORTCUTS, type ShortcutGroup } from '@/core/viewer/shortcuts'
 
 export interface SettingsDialogOptions {
   sections: ToolSection[]
@@ -45,7 +46,7 @@ function esc(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string)
 }
 
-type Tab = 'ribbon' | 'view' | 'paste'
+type Tab = 'ribbon' | 'view' | 'paste' | 'shortcuts'
 
 export class SettingsDialogHost {
   private el: HTMLElement | null = null
@@ -123,6 +124,7 @@ export class SettingsDialogHost {
       this.tabBtn('ribbon', '工具板块'),
       this.tabBtn('view', '常规'),
       this.tabBtn('paste', '粘贴'),
+      this.tabBtn('shortcuts', '快捷键'),
       '</div>',
       // 右 body
       `<div data-body style="flex:1;overflow:auto;padding:14px 16px"></div>`,
@@ -135,6 +137,7 @@ export class SettingsDialogHost {
     const body = card.querySelector('[data-body]') as HTMLElement
     if (this.tab === 'ribbon') this.renderRibbonTab(body)
     else if (this.tab === 'paste') this.renderPasteTab(body)
+    else if (this.tab === 'shortcuts') this.renderShortcutsTab(body)
     else this.renderViewTab(body)
 
     card.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => {
@@ -426,6 +429,26 @@ export class SettingsDialogHost {
     for (const s of selects()) s.addEventListener('change', () => applyAndRerender(collect()))
     host.querySelector('[data-preset-overwrite]')?.addEventListener('click', () => applyAndRerender(DEFAULT_PASTE_BEHAVIOR))
     host.querySelector('[data-preset-values]')?.addEventListener('click', () => applyAndRerender(PASTE_PRESET_VALUES_ONLY))
+  }
+
+  // ---- 快捷键 tab(只读清单;单一真相源 = core KEYBOARD_SHORTCUTS)----
+  private renderShortcutsTab(host: HTMLElement): void {
+    const kbd = (keys: string) => keys.split(' / ').map((combo) =>
+      combo.trim().split(/\s*\+\s*/).map((k) => `<kbd style="display:inline-block;min-width:16px;text-align:center;padding:1px 6px;margin:0 1px;border:1px solid #d0d5dd;border-bottom-width:2px;border-radius:4px;background:#f9fafb;font:11px/1.6 ui-monospace,Consolas,monospace;color:#344054">${esc(k)}</kbd>`).join('<span style="color:#98a2b3">+</span>')
+    ).join('<span style="color:#98a2b3;margin:0 4px">/</span>')
+    const row = (it: ShortcutGroup['items'][number]) => [
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px dashed #eef0f2">',
+      `<span style="flex:0 0 auto">${kbd(it.keys)}</span>`,
+      `<span style="flex:1;text-align:right;color:#475467">${esc(it.desc)}${it.requiresEdit ? ' <span style="color:#98a2b3;font-size:11px">(编辑模式)</span>' : ''}</span>`,
+      '</div>',
+    ].join('')
+    host.innerHTML = [
+      '<div style="color:#475467;margin-bottom:10px">当前支持的键盘快捷键(标「编辑模式」的项需开启 <b>editable</b> 后可用)。</div>',
+      KEYBOARD_SHORTCUTS.map((g) => [
+        `<div style="font-weight:600;margin:12px 0 2px;color:#344054">${esc(g.title)}</div>`,
+        g.items.map(row).join(''),
+      ].join('')).join(''),
+    ].join('')
   }
 
   close(): void {

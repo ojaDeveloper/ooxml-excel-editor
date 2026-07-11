@@ -222,6 +222,30 @@ describe('EditController — 脏状态 + 还原原件(E3.5)', () => {
     expect(events.filter((e) => e.event === 'dirty-change')).toHaveLength(1)
   })
 
+  it('彻底撤回 → 视为未改动(WPS *):undo 到栈空 dirty=false;redo 回 true', () => {
+    const { ec, events } = setup()
+    ec.editCell(0, 0, 1)
+    ec.editCell(0, 1, 2)
+    expect(ec.isDirty()).toBe(true)
+    ec.undo()
+    expect(ec.isDirty()).toBe(true) // 还有一条可撤销
+    ec.undo()
+    expect(ec.isDirty()).toBe(false) // 栈空 → 未改动
+    expect(events.filter((e) => e.event === 'dirty-change' && e.payload.dirty === false)).toHaveLength(1)
+    ec.redo()
+    expect(ec.isDirty()).toBe(true) // 重做 → 又脏
+  })
+
+  it('跨会话(切表清栈)脏保留:reset 后仍 dirty,栈空 undo 不误清', () => {
+    const { ec } = setup()
+    ec.editCell(0, 0, 1)
+    expect(ec.isDirty()).toBe(true)
+    ec.reset() // 模拟切表:命令栈清空,但改动仍在文档 → 保持脏
+    expect(ec.isDirty()).toBe(true)
+    ec.undo() // 新会话栈空,undo 无操作 → 不误清跨会话脏
+    expect(ec.isDirty()).toBe(true)
+  })
+
   it('resetToOriginal:还原值 + 列宽 + 清脏 + 清命令栈', () => {
     const { sheet, ec, events } = setup()
     ec.editCell(0, 0, 'edited') // 触发懒捕获 baseline(此刻 sheet 为空)

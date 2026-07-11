@@ -173,6 +173,7 @@ export default defineComponent({
     const zoom = ref(1)
     const renderTick = ref(0)
     const selVersion = ref(0)
+    const modified = ref(false) // 未保存修改(标题栏 * ;dirty-change 驱动)
     const findVersion = ref(0)
     const filterVersion = ref(0)
     const tooltip = ref<TooltipState | null>(null)
@@ -298,6 +299,7 @@ export default defineComponent({
     let pluginCleanups: Array<() => void> = []
 
     function fire(event: PluginEvent, payload: any) {
+      if (event === 'dirty-change') modified.value = !!(payload as { dirty?: boolean })?.dirty // 标题栏 *
       ;(emit as any)(event, payload)
       pluginHandlers.get(event)?.forEach((h) => h(payload))
     }
@@ -980,6 +982,10 @@ export default defineComponent({
           return bi({
             id, iconSvg: I('export'), label: '导出', title: '导出 / 打印',
             items: [
+              bi({ id: 'export-xlsx', label: '导出为 Excel (.xlsx)', onClick: () => void controllerRef.value?.downloadXlsx().catch(reportError) }),
+              bi({ id: 'export-csv', label: '导出为 CSV (.csv)', onClick: () => controllerRef.value?.downloadCsv() }),
+              bi({ id: 'export-json', label: '导出为 JSON (.json)', onClick: () => controllerRef.value?.downloadJson() }),
+              bi({ id: 'export-sep0', type: 'separator' }),
               bi({ id: 'export-png', label: '导出为图片 (PNG)', onClick: () => void downloadImage() }),
               bi({ id: 'export-pdf', label: '导出为 PDF (位图)', onClick: onExportPdf }),
               bi({ id: 'export-pdf-vector', label: '导出为 PDF (矢量·文字可选)', onClick: () => void downloadPdf({ vector: true }).catch(reportError) }),
@@ -1132,6 +1138,10 @@ export default defineComponent({
       const STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2]
       const exportMenuOpen = menuOpenId.value === '__header-export'
       const exportMenuItems: ResolvedToolbarItem[] = [
+        bi({ id: 'h-xlsx', label: '导出为 Excel (.xlsx)', onClick: () => void controllerRef.value?.downloadXlsx().catch(reportError) }),
+        bi({ id: 'h-csv', label: '导出为 CSV (.csv)', onClick: () => controllerRef.value?.downloadCsv() }),
+        bi({ id: 'h-json', label: '导出为 JSON (.json)', onClick: () => controllerRef.value?.downloadJson() }),
+        bi({ id: 'h-sep0', type: 'separator' }),
         bi({ id: 'h-png', label: '导出为图片 (PNG)', onClick: () => void downloadImage() }),
         bi({ id: 'h-pdf', label: '导出为 PDF (位图)', onClick: onExportPdf }),
         bi({ id: 'h-pdf-vec', label: '导出为 PDF (矢量·文字可选)', onClick: () => void downloadPdf({ vector: true }).catch(reportError) }),
@@ -1140,8 +1150,10 @@ export default defineComponent({
         bi({ id: 'h-settings', label: '导出设置…', onClick: () => { exportDialogOpen.value = true; exportForm.scope = selRangeLabel.value ? 'selection' : 'sheet' } }),
       ]
       const setZoom = (z: number) => { zoom.value = Math.min(3, Math.max(0.3, z)) }
+      const isMod = modified.value
       return h('div', { key: 'header', class: 'ov-toolbar' }, [
-        h('span', { class: 'file', attrs: { title: fname + (tname ? ' · 模板: ' + tname : '') } }, [
+        h('span', { class: 'file', attrs: { title: (isMod ? '* 已修改(未保存) · ' : '') + fname + (tname ? ' · 模板: ' + tname : '') } }, [
+          isMod ? h('span', { key: 'mod', class: 'modified', attrs: { title: '已修改(未保存)' } }, '*') : null,
           fname || '未命名工作簿',
           tname ? h('span', { class: 'tpl' }, ' · 模板: ' + tname) : null,
         ]),

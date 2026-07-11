@@ -37,6 +37,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ooxml-excel-viewer .ov-toolbar .file .modified { color: #e8453c; font-weight: 700; margin-right: 2px; }
 .ooxml-excel-viewer .ov-toolbar .tpl {
   font-weight: 400;
   color: #6b7280;

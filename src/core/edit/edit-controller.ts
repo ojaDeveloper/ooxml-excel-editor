@@ -138,7 +138,10 @@ export class EditController {
   private editing: CellPos | null = null
   private readonly limit = 200
   // 脏状态 + 原件 baseline(均 workbook 级;editable 时懒捕获,读层零成本)
+  // dirty = 最近一次发出的脏态(emit 去重缓存);真值恒由 isDirty() 现算(见其定义)。
   private dirty = false
+  // 跨会话脏:undo 栈按"会话"(切表/换簿)清空,故切表前累积的未保存编辑单独记,保证换表后仍显示 *。
+  private priorSessionDirty = false
   private baseline: WorkbookModel | null = null
   private baselineFor: WorkbookModel | null = null
   // 公式引擎(E4;可选,异步懒初始化;未就绪时编辑不重算)
@@ -261,8 +264,9 @@ export class EditController {
     const s = this.host.getSheet()
     return s ? buildCellSnapshot(s, row, col, this.host.getDate1904()) : null
   }
-  /** 切表/换簿时清空(交互态 + 命令栈作废) */
+  /** 切表/换簿时清空(交互态 + 命令栈作废)。切表前若有可撤销编辑,并入跨会话脏(换表后仍显示 *)。 */
   reset(): void {
+    if (this.undoStack.length) this.priorSessionDirty = true
     this.undoStack = []
     this.redoStack = []
     this.editing = null
@@ -1156,22 +1160,31 @@ export class EditController {
     this.baseline = cloneWorkbook(wb)
     this.baselineFor = wb
   }
+  /**
+   * 是否有未保存修改(WPS `*`):当前会话有可撤销编辑,**或**切表前已累积编辑。
+   * **彻底撤回(undo 栈清空且无跨会话脏)→ 视为未改动**(同 WPS)。
+   */
   isDirty(): boolean {
-    return this.dirty
+    return this.undoStack.length > 0 || this.priorSessionDirty
+  }
+  /** 按真值现算脏态,仅在翻转时发 dirty-change(去重)。 */
+  private syncDirty(): void {
+    const now = this.isDirty()
+    if (now === this.dirty) return
+    this.dirty = now
+    this.host.emit('dirty-change', { dirty: now } satisfies DirtyChangePayload)
   }
   private markDirty(): void {
-    if (this.dirty) return
-    this.dirty = true
-    this.host.emit('dirty-change', { dirty: true } satisfies DirtyChangePayload)
+    this.syncDirty() // 编辑后 undo 栈非空 → 脏
   }
-  /** 换新工作簿(非切表)时:作废 baseline + 清脏(切表保留,见 controller 判定)。 */
+  /** 换新工作簿(非切表)时:作废 baseline + 命令栈 + 清脏(新簿旧历史无意义;切表保留见 controller 判定)。 */
   resetDirtyBaseline(): void {
     this.baseline = null
     this.baselineFor = null
-    if (this.dirty) {
-      this.dirty = false
-      this.host.emit('dirty-change', { dirty: false } satisfies DirtyChangePayload)
-    }
+    this.priorSessionDirty = false
+    this.undoStack = []
+    this.redoStack = []
+    this.syncDirty() // 栈清空 + 无跨会话脏 → 脏归 false
   }
   /** 放弃全部修改,还原到刚加载的原件。返回是否还原(无 baseline → false)。 */
   resetToOriginal(): boolean {
@@ -1180,12 +1193,10 @@ export class EditController {
     restoreWorkbookInto(wb, this.baseline)
     this.undoStack = []
     this.redoStack = []
+    this.priorSessionDirty = false
     this.editing = null
     this.host.onModelChange()
-    if (this.dirty) {
-      this.dirty = false
-      this.host.emit('dirty-change', { dirty: false } satisfies DirtyChangePayload)
-    }
+    this.syncDirty() // 还原到原件 → 脏归 false
     return true
   }
 
@@ -1194,12 +1205,14 @@ export class EditController {
     if (!cmd) return
     const inv = this.exec(cmd, 'undo')
     if (inv) this.redoStack.push(inv)
+    this.syncDirty() // 撤到栈空(且无跨会话脏)→ 脏归 false
   }
   redo(): void {
     const cmd = this.redoStack.pop()
     if (!cmd) return
     const inv = this.exec(cmd, 'redo')
     if (inv) this.undoStack.push(inv)
+    this.syncDirty()
   }
 
   // ---- 内部 ----

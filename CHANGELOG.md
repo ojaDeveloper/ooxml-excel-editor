@@ -27,6 +27,12 @@
 - undo/redo 支持:`clone.ts` 显式处理 `sheetProtection`/`protectedRanges`(缺键也列出,让 Object.assign 在"已保护→未保护"undo 时清键)+ `WorkbookModel.protection`(cloneWorkbook + restoreWorkbookInto)。
 - `DEFAULT_RIBBON` 审阅 tab = 批注组 + 保护组。以上方法全暴露 `ViewerApi`,三壳(Vue3/React/Vue2)绑定齐,`buildStyleTool` 中性工具三壳零改自动一致。〔仅 1:1 复刻截图所示项;拼写检查/繁简转换/修订等 WPS 审阅项未做。〕
 
+### 新增 — 修改标记 * + 导出下拉扩充 + 设置面板「快捷键」页
+
+- **未保存修改指示(WPS `*`)**:标题栏文件名前显示红色 `*` 表示文档已被修改(哪怕一点);**彻底撤回(undo 到栈空)后视为未改动**,`*` 消失。core 脏状态语义改为**由真值现算**:`isDirty()=undoStack 非空 ∨ 跨会话脏`(undo 栈按切表/换簿清空,故切表前累积的编辑用 `priorSessionDirty` 单独记,换表后仍显示 `*`);`undo`/`redo`/`resetToOriginal`/`resetDirtyBaseline` 各自 `syncDirty()` 翻转时发 `dirty-change`。三壳标题栏(ViewerToolbar / rxl / ov)据 `dirty-change` 反映 `*`(1:1)。
+- **导出下拉扩充**:标题栏「导出 ▾」+ 工具栏 `export` 菜单顶部新增**导出为 Excel (.xlsx) / CSV (.csv) / JSON (.json)**(= demo 原有的 ↓XLSX/↓CSV/↓JSON,`downloadXlsx`/`downloadCsv`/`downloadJson`),再是原有 PNG / PDF(位图)/ PDF(矢量)/ 打印 / 导出设置。三壳(标题栏 + 工具栏两处菜单)一致。
+- **设置面板「快捷键」页**:齿轮设置面板新增第 4 个 tab「快捷键」,按分组(导航/选择/编辑/剪贴板/图片)列出**当前实际支持的全部键盘快捷键**(`<kbd>` 渲染,标「编辑模式」项需 editable)。单一真相源 [`core/viewer/shortcuts.ts`](./src/core/viewer/shortcuts.ts) `KEYBOARD_SHORTCUTS`(从 `/core` 导出),与 `onKeyDown` 实际绑定一一对应。
+
 ### 新增 — 视图选项卡(编辑栏 / 行号列标 / 网格线 / 任务窗格)
 
 - **编辑栏**(`view-formula-bar`):切换公式栏显隐(`toggleFormulaBar`/`isFormulaBarVisible`)。壳级 UI —— 控制器持布尔 + 通知壳重渲,三壳公式栏 `v-if`/条件渲染读 `isFormulaBarVisible()`(Vue3 computed / React JSX / Vue2 render fn,均随 selVersion 重算)。
@@ -170,7 +176,7 @@
 
 ### 测试 / 文档
 
-- 单测 +59(`ribbon-types` 25 / `toolbar-builtins` 6 / `ribbon-persist` 8 / `page-setup` 6 含背景命令+zip 回注 / `fill-upgrade` 14 公式偏移+序列);**深化再 +19**(`toolbar-builtins` 画廊/粘贴/下划线/图片 +5 / `xlsx-writer` 双下划线往返 +1 / `flash-fill` 10 / `page-setup` 背景重排映射 +1 / `ribbon-types` 默认 Ribbon+isRibbonMode +2),共 **522** →(内嵌图/编辑写入层修复 +8;页面选项卡批 A `toolbar-builtins` WPS 页面下拉 +2;批 B `pagesetup` 打印选项 parse +1 / `xlsx-writer` printOptions 往返 +1;冻结 `freeze-header` 智能识别 +5;公式选项卡 `catalog` 分类/签名 +5;数据选项卡 `xlsx-writer` 数据有效性往返 +1;审阅选项卡 `protection` 权限+锁定+保护+undo 7 / `xlsx-writer` 单元格锁定+工作表保护+工作簿保护 zip 回注往返 +2;视图选项卡 `grid-metrics` 表头显隐 +2)**556 全过**(+ `size-estimate` 4 / `image-dpi` 7);e2e:[`ribbon.e2e.ts`](./e2e/ribbon.e2e.ts) 含 Ctrl+E 快速填充 / 默认即 Ribbon / 常规 tab 切编辑模式同步 / 粘贴 tab 配置 / 标题栏文件信息 / **WPS 浮动图全套**(插入·右键菜单·resize·压缩提示·旋转·裁剪·冻结拖出·冻结拖入不裁·**内嵌图格双击不进编辑**·**公式/数值格双击播种可编辑串**)·**页面选项卡 WPS 独立下拉**(方向/纸张/页边距/缩放直接生效)·**打印网格线/行号列标切换**·**打印预览浮层(只读可用)**·**冻结 WPS 6 项动态标签 + 悬停高亮预览**·**公式选项卡插入函数对话框(逐参+实时预览+插入)+ 计算选项手动/重算**·**数据选项卡数据有效性 authoring(下拉列表)+ 删除重复 + 文本分列**·**审阅选项卡新建批注/显示批注 toggle/保护工作表(锁定格变只读)/撤销保护·锁定单元格 toggle·保护工作簿**·**视图选项卡编辑栏/行号列标/网格线/任务窗格四开关**,[`image-lightbox.e2e.ts`](./e2e/image-lightbox.e2e.ts) 加**双击图全屏(只读+可编辑两模式)**,全套 **225 e2e 全绿**。三壳 typecheck + build 全绿;**浮动图 + 审阅保护类 `ViewerApi` 方法三壳(Vue3/React/Vue2)绑定齐**。README / EXTENDING 同步。
+- 单测 +59(`ribbon-types` 25 / `toolbar-builtins` 6 / `ribbon-persist` 8 / `page-setup` 6 含背景命令+zip 回注 / `fill-upgrade` 14 公式偏移+序列);**深化再 +19**(`toolbar-builtins` 画廊/粘贴/下划线/图片 +5 / `xlsx-writer` 双下划线往返 +1 / `flash-fill` 10 / `page-setup` 背景重排映射 +1 / `ribbon-types` 默认 Ribbon+isRibbonMode +2),共 **522** →(内嵌图/编辑写入层修复 +8;页面选项卡批 A `toolbar-builtins` WPS 页面下拉 +2;批 B `pagesetup` 打印选项 parse +1 / `xlsx-writer` printOptions 往返 +1;冻结 `freeze-header` 智能识别 +5;公式选项卡 `catalog` 分类/签名 +5;数据选项卡 `xlsx-writer` 数据有效性往返 +1;审阅选项卡 `protection` 权限+锁定+保护+undo 7 / `xlsx-writer` 单元格锁定+工作表保护+工作簿保护 zip 回注往返 +2;视图选项卡 `grid-metrics` 表头显隐 +2;修改标记 `edit-controller` 彻底撤回变净+跨会话脏 +2)**558 全过**(+ `size-estimate` 4 / `image-dpi` 7);e2e:[`ribbon.e2e.ts`](./e2e/ribbon.e2e.ts) 含 Ctrl+E 快速填充 / 默认即 Ribbon / 常规 tab 切编辑模式同步 / 粘贴 tab 配置 / 标题栏文件信息 / **WPS 浮动图全套**(插入·右键菜单·resize·压缩提示·旋转·裁剪·冻结拖出·冻结拖入不裁·**内嵌图格双击不进编辑**·**公式/数值格双击播种可编辑串**)·**页面选项卡 WPS 独立下拉**(方向/纸张/页边距/缩放直接生效)·**打印网格线/行号列标切换**·**打印预览浮层(只读可用)**·**冻结 WPS 6 项动态标签 + 悬停高亮预览**·**公式选项卡插入函数对话框(逐参+实时预览+插入)+ 计算选项手动/重算**·**数据选项卡数据有效性 authoring(下拉列表)+ 删除重复 + 文本分列**·**审阅选项卡新建批注/显示批注 toggle/保护工作表(锁定格变只读)/撤销保护·锁定单元格 toggle·保护工作簿**·**视图选项卡编辑栏/行号列标/网格线/任务窗格四开关**·**修改标记 `*`(编辑出现/彻底撤回消失)**·**导出下拉 xlsx/csv/json**·**设置面板快捷键页**,[`image-lightbox.e2e.ts`](./e2e/image-lightbox.e2e.ts) 加**双击图全屏(只读+可编辑两模式)**,全套 **228 e2e 全绿**。三壳 typecheck + build 全绿;**浮动图 + 审阅保护类 `ViewerApi` 方法三壳(Vue3/React/Vue2)绑定齐**。README / EXTENDING 同步。
 
 ## [1.15.2] - 2026-06-25
 

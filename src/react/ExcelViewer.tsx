@@ -596,7 +596,7 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
           else if (event === 'edit-start') propsRef.current.onEditStart?.(payload)
           else if (event === 'edit-commit') propsRef.current.onEditCommit?.(payload)
           else if (event === 'dim-change') propsRef.current.onDimChange?.(payload as DimChangePayload)
-          else if (event === 'dirty-change') propsRef.current.onDirtyChange?.(payload as DirtyChangePayload)
+          else if (event === 'dirty-change') { force(); propsRef.current.onDirtyChange?.(payload as DirtyChangePayload) } // 标题栏 * 重渲
           else if (event === 'image-change') propsRef.current.onImageChange?.(payload as ImageChangePayload)
           else if (event === 'struct-change') propsRef.current.onStructChange?.(payload as StructChangePayload)
           else if (event === 'permission-denied') propsRef.current.onPermissionDenied?.(payload as PermissionDeniedPayload)
@@ -1320,6 +1320,10 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
         return bi({
           id, iconSvg: I('export'), label: '导出', title: '导出 / 打印',
           items: [
+            bi({ id: 'export-xlsx', label: '导出为 Excel (.xlsx)', onClick: () => void ctrl?.downloadXlsx().catch(onExportError) }),
+            bi({ id: 'export-csv', label: '导出为 CSV (.csv)', onClick: () => ctrl?.downloadCsv() }),
+            bi({ id: 'export-json', label: '导出为 JSON (.json)', onClick: () => ctrl?.downloadJson() }),
+            bi({ id: 'export-sep', type: 'separator' }),
             bi({ id: 'export-png', label: '导出为图片 (PNG)', onClick: () => void ctrl?.downloadImage().catch(onExportError) }),
             bi({ id: 'export-pdf', label: '导出为 PDF (位图)', onClick: onExportPdf }),
             bi({ id: 'export-pdf-vector', label: '导出为 PDF (矢量·文字可选)', onClick: onExportPdfVector }),
@@ -1481,7 +1485,8 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
       {/* 顶部 ViewerToolbar (1:1 跟 Vue 3 SFC) — 文件名 + 表数 + 导出下拉 + 缩放 [−/+] */}
       {workbook && (
         <div className="rxl-toolbar">
-          <span className="file" title={displayFileName + (effectiveTemplateName ? ' · 模板: ' + effectiveTemplateName : '')}>
+          <span className="file" title={(controllerRef.current?.isDirty() ? '* 已修改(未保存) · ' : '') + displayFileName + (effectiveTemplateName ? ' · 模板: ' + effectiveTemplateName : '')}>
+            {controllerRef.current?.isDirty() && <span className="modified" title="已修改(未保存)">*</span>}
             {displayFileName || '未命名工作簿'}
             {effectiveTemplateName && <span className="tpl"> · 模板: {effectiveTemplateName}</span>}
           </span>
@@ -1504,6 +1509,10 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
             {menuOpenId === '__header-export' && (
               <ToolbarMenu
                 items={[
+                  bi({ id: 'h-xlsx', label: '导出为 Excel (.xlsx)', onClick: () => void controllerRef.current?.downloadXlsx().catch(onExportError) }),
+                  bi({ id: 'h-csv', label: '导出为 CSV (.csv)', onClick: () => controllerRef.current?.downloadCsv() }),
+                  bi({ id: 'h-json', label: '导出为 JSON (.json)', onClick: () => controllerRef.current?.downloadJson() }),
+                  bi({ id: 'h-sep1', type: 'separator' }),
                   bi({ id: 'h-png', label: '导出为图片 (PNG)', onClick: () => void controllerRef.current?.downloadImage().catch(onExportError) }),
                   bi({ id: 'h-pdf', label: '导出为 PDF (位图)', onClick: onExportPdf }),
                   bi({ id: 'h-pdf-vec', label: '导出为 PDF (矢量·文字可选)', onClick: onExportPdfVector }),

@@ -33,6 +33,7 @@ import type { CellChangePayload, DimChangePayload, DirtyChangePayload, ImageChan
 import type { EditorResolver, CellEditorFactory } from '@/core/edit/editor-context'
 import { revokeImages } from '@/core/finalize'
 import type { ImageExportOptions, PdfExportOptions, PrintOptions } from '@/core/export'
+import type { XlsxExportOptions } from '@/core/export/xlsx-writer'
 import ViewerToolbar from './ViewerToolbar.vue'
 import SheetTabs from './SheetTabs.vue'
 import ExportDialog from './ExportDialog.vue'
@@ -419,6 +420,7 @@ const sheet = computed<SheetModel | null>(() => {
 // ---------------- 渲染引擎: 委托框架无关 ViewerController ----------------
 // overlay slot 用: 每次重绘 +1 → 作用域插槽重算 rectOf 位置(随滚动/缩放/切表跟随)
 const renderTick = ref(0)
+const modified = ref(false) // 文档是否有未保存修改(WPS 标题栏 * ;dirty-change 驱动)
 const spacerEl = ref<HTMLElement | null>(null)
 const editorSlotEl = ref<HTMLElement | null>(null) // E2: 单元格编辑器挂载层
 let controller: ViewerController | null = null
@@ -758,6 +760,10 @@ const downloadImage = (opts?: ImageExportOptions): Promise<void> => chain(opts, 
 const exportPdf = (opts?: PdfExportOptions): Promise<Blob> => chain(opts, (o) => controller!.exportPdf(o))
 const downloadPdf = (opts?: PdfExportOptions): Promise<void> => chain(opts, (o) => controller!.downloadPdf(o))
 const print = (opts?: PrintOptions): Promise<void> => chain(opts, (o) => controller!.print(o))
+// 导出下拉:xlsx 走进度遮罩(重),csv/json 同步直下
+const downloadXlsx = (opts?: XlsxExportOptions): Promise<void> => chain(opts, (o) => controller!.downloadXlsx(o))
+const downloadCsv = (): void => controller?.downloadCsv()
+const downloadJson = (): void => controller?.downloadJson()
 const openPrintPreview = (opts?: PrintOptions): Promise<boolean> => controller ? controller.openPrintPreview(opts) : Promise.resolve(false)
 
 /** 工具栏触发 PDF: 捕获 jspdf 缺失等错误,给用户可读提示而非静默失败 */
@@ -1487,6 +1493,7 @@ let pluginCleanups: Array<() => void> = []
 
 /** 派发交互事件: 既 emit 给模板,也通知插件 */
 function fire(event: PluginEvent, payload: any) {
+  if (event === 'dirty-change') modified.value = !!(payload as DirtyChangePayload)?.dirty // 标题栏 * 反映
   emit(event as any, payload)
   pluginHandlers.get(event)?.forEach((h) => h(payload))
 }
@@ -1533,6 +1540,7 @@ watch([renderTick, normalizedPlugins], renderPluginOverlays, { flush: 'post' })
     >
       <ViewerToolbar
         :file-name="displayFileName"
+        :modified="modified"
         :template-name="effectiveTemplateName"
         :sheet-count="workbook.sheets.filter((s) => s.state === 'visible').length"
         :file-size="fileSize"
@@ -1543,6 +1551,9 @@ watch([renderTick, normalizedPlugins], renderPluginOverlays, { flush: 'post' })
         @export-image="downloadImage()"
         @export-pdf="onExportPdf"
         @export-pdf-vector="onExportPdfVector"
+        @export-xlsx="downloadXlsx()"
+        @export-csv="downloadCsv()"
+        @export-json="downloadJson()"
         @print="print()"
         @open-settings="exportDialogOpen = true"
       />

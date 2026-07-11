@@ -866,6 +866,49 @@ test.describe('WPS 式选项卡 Ribbon(工具板块 · 分组面板)', () => {
       .toBe('skip')
   })
 
+  test('修改标记 *:编辑出现 * → 彻底撤回后消失(WPS 式)', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 820 })
+    await loadSample(page)
+    await page.getByRole('checkbox', { name: '编辑模式' }).check()
+    const star = page.locator('.toolbar .file .modified')
+    await expect(star).toHaveCount(0) // 初始未改动
+    // 等编辑模式生效(demo editable 经 watch 异步下发)再改
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.isCellEditable(3, 3))).toBe(true)
+    await page.evaluate(() => (window as any).__excelViewer.editCell(3, 3, '改一下'))
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.isDirty())).toBe(true)
+    await expect(star).toBeVisible() // 编辑后出现 *
+    await page.evaluate(() => (window as any).__excelViewer.undo())
+    await expect(star).toHaveCount(0) // 彻底撤回 → * 消失
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.isDirty())).toBe(false)
+  })
+
+  test('导出下拉:新增 导出为 xlsx / csv / json 项', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 820 })
+    await loadSample(page)
+    await page.locator('.export-wrap .export-btn').click()
+    const menu = page.locator('.export-wrap .menu')
+    await expect(menu).toBeVisible()
+    await expect(menu.getByRole('button', { name: '导出为 Excel (.xlsx)' })).toBeVisible()
+    await expect(menu.getByRole('button', { name: '导出为 CSV (.csv)' })).toBeVisible()
+    await expect(menu.getByRole('button', { name: '导出为 JSON (.json)' })).toBeVisible()
+    // 原有项仍在
+    await expect(menu.getByRole('button', { name: '导出为图片 (PNG)' })).toBeVisible()
+  })
+
+  test('设置面板:快捷键 tab → 列出快捷键分组 + kbd', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 820 })
+    await loadSample(page)
+    await page.getByRole('checkbox', { name: 'Ribbon' }).check()
+    await page.locator('.ribbon-gear').click()
+    await expect(page.locator('.ooxml-settings-card')).toBeVisible()
+    await page.locator('.ooxml-settings-card').getByRole('button', { name: '快捷键' }).click()
+    const card = page.locator('.ooxml-settings-card')
+    await expect(card).toContainText('导航')
+    await expect(card).toContainText('撤销')
+    await expect(card.locator('kbd').filter({ hasText: 'F2' })).toBeVisible()
+    await expect(card.locator('kbd').first()).toBeVisible()
+  })
+
   test('设置面板:新建板块 → 出现在 Ribbon → 刷新后持久化', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 820 })
     await loadSample(page)
