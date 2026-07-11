@@ -10,11 +10,12 @@
  * onSelectionChange(壳据此 +1 让选区相关计算属性重算)、onCellClick/onCellDblClick/onHyperlink/onFilterButton/onTooltip
  * (交互回调,壳决定 emit / 插件派发 / 策略)。壳不需镜像 contentSize/selection —— 直接读控制器。
  */
-import type { CellModel, CellStyle, CellStyleOverride, ColumnInfo, ConditionalRule, ImageAnchor, MergeRange, PivotFilterRule, PivotSummary, PivotTableLayout, PivotTableModel, RowInfo, SheetModel, WorkbookModel } from '../model/types'
+import type { BorderEdge, CellModel, CellStyle, CellStyleOverride, ColumnInfo, ConditionalRule, HAlign, ImageAnchor, MergeRange, PageSetupModel, PivotFilterRule, PivotSummary, PivotTableLayout, PivotTableModel, RowInfo, SheetBackground, SheetModel, VAlign, WatermarkModel, WorkbookModel } from '../model/types'
 import { cellKey } from '../model/types'
 import { setCellValue, setImageRect, cloneImageAnchor } from '../model/mutations'
 import { pxToEmu, emuToPx } from '../layout/units'
 import { deleteIntersectsMerge } from '../model/structure'
+import { detectHeaderFreezeRows } from '../model/freeze-header'
 import { anchorRect } from '../overlay/anchor'
 import type { EditConfig } from '../edit/types'
 import { resolveEditable, canEditDimension, normalizeDimTarget } from '../edit/permissions'
@@ -22,8 +23,14 @@ import { cloneWorkbook } from '../model/clone'
 import { EditController, type EditControllerHost, type EditEventName } from '../edit/edit-controller'
 import { builtinFormulaEngineFactory } from '../formula/builtin'
 import type { CellValue, SheetToJSONOptions } from '../model/data-access'
-import { getCellValue } from '../model/data-access'
-import { computeFillSeries } from '../edit/autofill'
+import { getCellValue, getCellText } from '../model/data-access'
+import { computeFillSeries, generateSeries, type SeriesSpec } from '../edit/autofill'
+import { inferFlashFill } from '../edit/flash-fill'
+import { parseImageDpi, computeInsertSize } from '../edit/image-dpi'
+import { compressImageBlob, OVERSIZE_BYTES } from '../edit/image-compress'
+import { ImageOversizeDialogHost } from './image-oversize-dialog-host'
+import { offsetFormulaRefs } from '../formula/refs'
+import { SeriesDialogHost } from './series-dialog-host'
 import type { CellSnapshot } from '../model/snapshot'
 import { inspectCell, type CellInspection } from '../model/inspect'
 // 模板样式 overlay 在壳层做(controller 不直接持有),保留 import 给类型链或后续重新接入用
@@ -38,18 +45,22 @@ import { findValidationRuleAt, validateCellValue } from '../edit/data-validation
 import { ConditionalFormatDialogHost } from './conditional-format-dialog-host'
 import { NumberFormatDialogHost } from './number-format-dialog-host'
 import { CommentDialogHost } from './comment-dialog-host'
+import { PageSetupDialogHost } from './page-setup-dialog-host'
+import { BackgroundDialogHost } from './background-dialog-host'
+import { SortDialogHost } from './sort-dialog-host'
 import { parseClipboardHtml } from '../edit/clipboard-html'
 import { serializeSnapshot, encodeSnapshot, parseSnapshotHtml, withoutImages, bytesToB64, CLIP_IMAGE_BUDGET_BYTES } from '../edit/clipboard-snapshot'
 import { writeClipboard } from '../edit/clipboard-write'
 import { type PasteBehavior, DEFAULT_PASTE_BEHAVIOR, PASTE_PRESET_VALUES_ONLY } from '../edit/paste-behavior'
 import { LightboxHost } from './lightbox-host'
+import { PrintPreviewDialogHost } from './print-preview-dialog-host'
 import type { CellEditorContext, EditorCommitValue, EditorResolver } from '../edit/editor-context'
 import { defaultCellEditor } from '../edit/default-editor'
 import { CanvasRenderer, type CellImageFit, type RendererOptions, type ViewState } from '../render/canvas-renderer'
 import { MAX_GRID_ROWS, MAX_GRID_COLS } from '../layout/grid-metrics'
 import { invalidateAutofit } from '../layout/autofit'
 import { toHex6 } from '../format/color'
-import { OverlayManager, type OverlayQuads } from './overlay-manager'
+import { OverlayManager, IMAGE_HANDLE_DIRS, type OverlayQuads, type ImageHandleDir } from './overlay-manager'
 import { WorkbookExporter, type ExporterHost } from '../export/exporter'
 import type { ImageExportOptions, PdfExportOptions, PrintOptions } from '../export/types'
 import type { XlsxExportOptions } from '../export/xlsx-writer'
@@ -154,6 +165,54 @@ export interface ContextMenuShowPayload {
 
 const BLANK = '(空白)'
 
+// ===== 表格样式画廊(applyTableStyle)配色 =====
+const TABLE_STYLE_COLORS: Record<string, string> = {
+  green: '#217346', blue: '#2b6cb0', orange: '#c05621', red: '#b42318', purple: '#7030a0', teal: '#0e7c86', gray: '#6b7280',
+}
+/** 把 hex 向白色混合(t=0→原色,t=1→白)。 */
+function mixWhite(hex: string, t: number): string {
+  const n = hex.replace('#', '')
+  const ch = (i: number) => parseInt(n.slice(i, i + 2), 16)
+  const m = (c: number) => Math.round(c + (255 - c) * t).toString(16).padStart(2, '0')
+  return '#' + m(ch(0)) + m(ch(2)) + m(ch(4))
+}
+/** 把 hex 向黑色压暗(t=0→原色,t=1→黑)。 */
+function darkenHex(hex: string, t: number): string {
+  const n = hex.replace('#', '')
+  const ch = (i: number) => parseInt(n.slice(i, i + 2), 16)
+  const m = (c: number) => Math.round(c * (1 - t)).toString(16).padStart(2, '0')
+  return '#' + m(ch(0)) + m(ch(2)) + m(ch(4))
+}
+/** Blob → data:URL(浮动图插入需 src 让 overlay 解码渲染)。 */
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader()
+    fr.onload = () => resolve(String(fr.result))
+    fr.onerror = () => reject(fr.error)
+    fr.readAsDataURL(blob)
+  })
+}
+/** 解码图片自然像素尺寸(用于原图尺寸插入);失败兜底 120×90。 */
+function decodeImageSize(src: string): Promise<{ width: number; height: number }> {
+  return new Promise((resolve) => {
+    if (typeof Image === 'undefined') { resolve({ width: 120, height: 90 }); return }
+    const img = new Image()
+    img.onload = () => resolve({ width: img.naturalWidth || 120, height: img.naturalHeight || 90 })
+    img.onerror = () => resolve({ width: 120, height: 90 })
+    img.src = src
+  })
+}
+
+/** 解析表格样式预设 → { h: 表头底, ht: 表头字, b: 隔行底, border: 边框 }。 */
+function resolveTableStyle(preset: string): { h: string; ht: string; b: string; border: string } {
+  if (preset === 'plain') return { h: '#6b7280', ht: '#ffffff', b: '#f3f4f6', border: '#c8ccd0' }
+  const [color, tone = 'medium'] = preset.split('-')
+  const base = TABLE_STYLE_COLORS[color] ?? TABLE_STYLE_COLORS.green
+  if (tone === 'light') return { h: mixWhite(base, 0.82), ht: darkenHex(base, 0.15), b: mixWhite(base, 0.93), border: mixWhite(base, 0.55) }
+  if (tone === 'dark') return { h: darkenHex(base, 0.25), ht: '#ffffff', b: mixWhite(base, 0.78), border: base }
+  return { h: base, ht: '#ffffff', b: mixWhite(base, 0.88), border: '#c8ccd0' } // medium
+}
+
 export class ViewerController {
   /** 当前渲染器(壳通过 onRenderer 镜像) */
   renderer: CanvasRenderer | null = null
@@ -178,6 +237,7 @@ export class ViewerController {
   /** 右键上下文菜单宿主(G3;body 级 DOM,框架无关) */
   private menuHost = new ContextMenuHost()
   private lightbox = new LightboxHost()
+  private printPreview = new PrintPreviewDialogHost()
   private pivotDialog = new PivotDialogHost()
   private pivotPanel = new PivotFieldPanelHost()
   private pasteConfigDialog = new PasteConfigDialogHost()
@@ -186,6 +246,11 @@ export class ViewerController {
   private cfDialog = new ConditionalFormatDialogHost()
   private numFmtDialog = new NumberFormatDialogHost()
   private commentDialog = new CommentDialogHost()
+  private pageSetupDialog = new PageSetupDialogHost()
+  private backgroundDialog = new BackgroundDialogHost()
+  private seriesDialog = new SeriesDialogHost()
+  private sortDialog = new SortDialogHost()
+  private imageOversizeDialog = new ImageOversizeDialogHost()
   /** 当前输入提示气泡的签名(格+位置),变了才重建,避免每帧 render 抖动 */
   private bubbleSig = ''
   /** 用户新建条件格式规则的自增序号(派 id `cf-u<n>`,只增不减,session 内唯一) */
@@ -214,7 +279,7 @@ export class ViewerController {
   private selRanges: MergeRange[] = []
 
   // ---- 拖拽态 ----
-  private dragMode: 'none' | 'cell' | 'row' | 'col' | 'resize-col' | 'resize-row' | 'image' | 'fill' = 'none'
+  private dragMode: 'none' | 'cell' | 'row' | 'col' | 'resize-col' | 'resize-row' | 'image' | 'image-resize' | 'image-rotate' | 'image-crop' | 'fill' = 'none'
   /** 自动填充(1.10.0):拖拽起点的源选区 + 当前目标范围 + 方向 */
   private fillBase: MergeRange | null = null
   private fillRange: MergeRange | null = null
@@ -225,6 +290,13 @@ export class ViewerController {
   private imageDragStartRect: { left: number; top: number; width: number; height: number } | null = null
   private imageDragStartMouse = { x: 0, y: 0 }
   private imageDragBefore: ImageAnchor | null = null
+  /** 当前选中的浮动图 index(-1 无);画选框+8 控制点、resize 用。 */
+  private selectedImageIdx = -1
+  /** image-resize 拖拽:抓的是哪个控制点方向。 */
+  private imageResizeDir: ImageHandleDir | null = null
+  /** 裁剪模式:正在裁剪的浮动图 index(-1 非裁剪);此时拖控制点=裁剪而非缩放。 */
+  private cropModeIdx = -1
+  private imageCropStart: { l: number; t: number; r: number; b: number } | null = null
   private resizeStartPos = 0 // 起始鼠标坐标(px)
   private resizeStartSize = 0 // 起始宽/高(px,zoom 后)
   private resizeStartInfo: ColumnInfo | RowInfo | null = null // 拖拽起始的列/行维度信息(克隆,供 undo)
@@ -312,6 +384,7 @@ export class ViewerController {
     this.selAnchor = null
     this.selActive = null
     this.selMode = 'range'
+    this.selectImage(-1) // 切表/换簿:图片选中态作废
     this.hooks.onSelectionChange()
     this.findHits = []
     this.findIndex = -1
@@ -578,6 +651,7 @@ export class ViewerController {
     this.editorHost.dispose()
     this.menuHost.dispose()
     this.lightbox.dispose()
+    this.printPreview.dispose()
     this.pivotDialog.dispose()
     this.pivotPanel.dispose()
     this.pasteConfigDialog.dispose()
@@ -586,6 +660,11 @@ export class ViewerController {
     this.cfDialog.dispose()
     this.numFmtDialog.dispose()
     this.commentDialog.dispose()
+    this.pageSetupDialog.dispose()
+    this.backgroundDialog.dispose()
+    this.seriesDialog.dispose()
+    this.sortDialog.dispose()
+    this.imageOversizeDialog.dispose()
     this.edit.disposeEngine()
   }
 
@@ -688,14 +767,9 @@ export class ViewerController {
    */
   getCellEditString(row?: number, col?: number): string {
     const a = row != null && col != null ? { row, col } : this.selActive
-    if (!a || !this.sheet) return ''
-    const cell = this.sheet.cells.get(cellKey(a.row, a.col))
-    if (!cell) return ''
-    if (cell.formula) return '=' + cell.formula
-    const raw = cell.raw
-    if (typeof raw === 'number') return String(raw)
-    if (typeof raw === 'boolean') return raw ? 'TRUE' : 'FALSE'
-    return this.renderer?.cellText(a.row, a.col) ?? (raw == null ? '' : String(raw))
+    if (!a) return ''
+    // 单一真相源:复用 CellSnapshot.editText(公式栏与内联编辑器同源,规则不再两处维护)。
+    return this.edit.getCellSnapshot(a.row, a.col)?.editText ?? ''
   }
 
   /** 活动格此刻是否可经公式栏/命令式编辑(editable 开 + 该格非只读) */
@@ -863,6 +937,7 @@ export class ViewerController {
 
   onMouseDown(e: MouseEvent): void {
     if (e.button !== 0) return
+    this.clearFreezePreview() // 网格交互兜底清冻结预览(菜单 Esc 关等未触发 mouseleave 的情况)
     this.els.scroller.focus()
     const r = this.renderer
     const p = this.localXY(e)
@@ -888,8 +963,23 @@ export class ViewerController {
         return
       }
     }
-    // 图片拖拽移动(editable;命中浮动图 → 进入 image 拖拽,优先于选区)
+    // 图片交互(editable):① 命中选中图的控制点 → resize;② 命中浮动图 → 选中 + move;③ 点空白 → 取消图片选中
     if (r && p && this.editCfg.editable && this.sheet) {
+      const handle = this.imageHandleAt(p) // 先控制点/旋转柄(在图边缘,优先于图体)
+      if (handle && this.selectedImageIdx >= 0) {
+        const cropping = this.cropModeIdx === this.selectedImageIdx && handle !== 'rotate'
+        this.dragMode = cropping ? 'image-crop' : handle === 'rotate' ? 'image-rotate' : 'image-resize'
+        this.imageResizeDir = handle === 'rotate' ? null : handle
+        this.imageDragIdx = this.selectedImageIdx
+        this.imageDragStartRect = anchorRect(r.metrics, this.sheet.images[this.selectedImageIdx])
+        this.imageDragStartMouse = { x: p.x, y: p.y }
+        this.imageDragBefore = cloneImageAnchor(this.sheet.images[this.selectedImageIdx])
+        const c = this.sheet.images[this.selectedImageIdx].crop
+        this.imageCropStart = c ? { ...c } : { l: 0, t: 0, r: 0, b: 0 }
+        this.edit.ensureBaseline()
+        return
+      }
+      if (this.cropModeIdx >= 0) { this.exitImageCrop() } // 裁剪模式下点空白 → 确认退出裁剪
       const imgIdx = this.imageHitAt(p)
       if (imgIdx >= 0) {
         this.dragMode = 'image'
@@ -897,9 +987,12 @@ export class ViewerController {
         this.imageDragStartRect = anchorRect(r.metrics, this.sheet.images[imgIdx])
         this.imageDragStartMouse = { x: p.x, y: p.y }
         this.imageDragBefore = cloneImageAnchor(this.sheet.images[imgIdx])
+        this.selectImage(imgIdx) // 选中 → 显示选框 + 控制点
+        this.render()
         this.edit.ensureBaseline()
         return
       }
+      if (this.selectedImageIdx >= 0) { this.selectImage(-1); this.render() } // 点空白取消选中(继续走单元格选区)
     }
     // 自动填充柄(1.10.0):命中选区右下角小方块 → 进入 fill 拖拽(优先于选择/resize)
     if (r && p && this.editCfg.editable && this.selActive && r.fillHandleAt(this.view, p.x, p.y)) {
@@ -993,6 +1086,56 @@ export class ViewerController {
         this.render() // 重定位叠加层(图片 el 按 index 重读锚点)
         return
       }
+      if (this.dragMode === 'image-rotate' && this.imageDragStartRect && this.sheet) {
+        const s = this.imageDragStartRect
+        const cx = r.metrics.rowHeaderWidth + s.left + s.width / 2 - this.view.scrollX
+        const cy = r.metrics.colHeaderHeight + s.top + s.height / 2 - this.view.scrollY
+        // 柄在正上方 = 0°;鼠标绕中心的角度 + 90° 即旋转角
+        let deg = Math.round((Math.atan2(p.y - cy, p.x - cx) * 180) / Math.PI + 90)
+        deg = ((deg % 360) + 360) % 360
+        this.sheet.images[this.imageDragIdx].rotation = deg
+        this.render()
+        return
+      }
+      if (this.dragMode === 'image-crop' && this.imageDragStartRect && this.imageResizeDir && this.imageCropStart && this.sheet) {
+        const s = this.imageDragStartRect
+        const dir = this.imageResizeDir
+        const c0 = this.imageCropStart
+        const dx = p.x - this.imageDragStartMouse.x
+        const dy = p.y - this.imageDragStartMouse.y
+        const clamp = (v: number, max: number) => Math.max(0, Math.min(max, v))
+        const c = { ...c0 }
+        // 控制点向内拖 → 对应边裁剪比例增大(可见区至少留 10%)
+        if (dir.includes('e')) c.r = clamp(c0.r - dx / s.width, 0.9 - c0.l)
+        if (dir.includes('w')) c.l = clamp(c0.l + dx / s.width, 0.9 - c0.r)
+        if (dir.includes('s')) c.b = clamp(c0.b - dy / s.height, 0.9 - c0.t)
+        if (dir.includes('n')) c.t = clamp(c0.t + dy / s.height, 0.9 - c0.b)
+        this.sheet.images[this.imageDragIdx].crop = c.l || c.t || c.r || c.b ? c : undefined
+        this.render()
+        return
+      }
+      if (this.dragMode === 'image-resize' && this.imageDragStartRect && this.imageResizeDir && this.sheet) {
+        const s = this.imageDragStartRect
+        const dir = this.imageResizeDir
+        // 图旋转时:把屏幕位移反旋转到图局部坐标系,resize 手感才自然
+        const rad = ((this.sheet.images[this.imageDragIdx].rotation || 0) * Math.PI) / 180
+        const ddx = p.x - this.imageDragStartMouse.x
+        const ddy = p.y - this.imageDragStartMouse.y
+        const cos = Math.cos(-rad), sin = Math.sin(-rad)
+        const dx = ddx * cos - ddy * sin
+        const dy = ddx * sin + ddy * cos
+        const MIN = 12
+        let left = s.left, top = s.top, width = s.width, height = s.height
+        if (dir.includes('e')) width = s.width + dx // 右边动
+        if (dir.includes('s')) height = s.height + dy // 下边动
+        if (dir.includes('w')) { width = s.width - dx; left = s.left + dx } // 左边动(锚右)
+        if (dir.includes('n')) { height = s.height - dy; top = s.top + dy } // 上边动(锚下)
+        if (width < MIN) { if (dir.includes('w')) left = s.left + s.width - MIN; width = MIN } // 防翻转
+        if (height < MIN) { if (dir.includes('n')) top = s.top + s.height - MIN; height = MIN }
+        setImageRect(this.sheet, this.imageDragIdx, { left, top, width, height }, this.view.zoom)
+        this.render()
+        return
+      }
       if (this.dragMode === 'resize-col') {
         this.setColWidthPx(this.resizeTarget, this.resizeStartSize + (p.x - this.resizeStartPos))
         return
@@ -1040,24 +1183,15 @@ export class ViewerController {
         this.hooks.onCellClick(hit.row, hit.col, r.cellText(hit.row, hit.col))
         const link = r.cellHyperlink(hit.row, hit.col)
         if (link) this.hooks.onHyperlink(link, { row: hit.row, col: hit.col })
-        // 阅读模式单击图片 → 放大灯箱(编辑模式下单击仍只选中,放大走右键菜单)
-        if (this.lightboxEnabled && !this.editCfg.editable && !this.isEditing()) {
-          const p = this.localXY(e)
-          const imgIdx = p ? this.imageHitAt(p) : -1 // 浮动图盖在格上,优先命中
-          if (imgIdx >= 0) {
-            const img = this.sheet?.images[imgIdx]
-            if (img?.src) this.openImageLightbox(img.src, `image-${imgIdx + 1}.${img.mime?.split('/')[1] || 'png'}`, img.mime)
-          } else {
-            const ci = this.getCellImageAt(hit.row, hit.col) // 内嵌图(DISPIMG,画在 canvas)
-            if (ci?.src) this.openImageLightbox(ci.src, `${ci.id}.${ci.mime?.split('/')[1] || 'png'}`, ci.mime)
-          }
-        }
+        // 单击图片仅选中(对齐 WPS/Excel):放大原图统一走**双击**(onDblClick,只读+可编辑两种模式一致),
+        // 或右键「查看大图」。此前"只读模式单击即放大"与双击放大冲突(单击先开灯箱、双击第二下点到背景又关掉),
+        // 且非 WPS 行为,故移除;单一入口=双击,不再有竞态。
       }
     } else if (this.dragMode === 'resize-col') {
       this.endResizeRecord('col', this.resizeTarget)
     } else if (this.dragMode === 'resize-row') {
       this.endResizeRecord('row', this.resizeTarget)
-    } else if (this.dragMode === 'image') {
+    } else if (this.dragMode === 'image' || this.dragMode === 'image-resize' || this.dragMode === 'image-rotate' || this.dragMode === 'image-crop') {
       if (this.dragMoved && this.imageDragBefore && this.sheet) {
         const after = cloneImageAnchor(this.sheet.images[this.imageDragIdx])
         this.edit.recordImageEdit(this.imageDragIdx, this.imageDragBefore, after)
@@ -1065,6 +1199,8 @@ export class ViewerController {
       this.imageDragBefore = null
       this.imageDragStartRect = null
       this.imageDragIdx = -1
+      this.imageResizeDir = null
+      this.imageCropStart = null
     } else if (this.dragMode === 'fill') {
       this.applyFill(e.ctrlKey || e.metaKey) // Ctrl/⌘ 翻转 复制↔序列(对齐 Excel)
       this.renderer?.setFillPreview(null)
@@ -1164,6 +1300,45 @@ export class ViewerController {
     }
     return -1
   }
+  /**
+   * 命中选中浮动图的 8 控制点 / 旋转柄;无则 null。坐标全 CSS 像素(localXY + metrics),DPR 安全。
+   * 图旋转时:把鼠标点绕图中心**反旋转**回图局部坐标系再按基础矩形命中(控制点跟图一起转)。
+   */
+  private imageHandleAt(p: { x: number; y: number }): ImageHandleDir | 'rotate' | null {
+    const r = this.renderer
+    const img = this.selectedImageIdx >= 0 ? this.sheet?.images[this.selectedImageIdx] : null
+    if (!r || !img) return null
+    const rect = anchorRect(r.metrics, img)
+    const x = r.metrics.rowHeaderWidth + rect.left - this.view.scrollX
+    const y = r.metrics.colHeaderHeight + rect.top - this.view.scrollY
+    const w = rect.width, h = rect.height
+    const cx = x + w / 2, cy = y + h / 2
+    // 反旋转鼠标点到图局部坐标系
+    const rad = ((img.rotation || 0) * Math.PI) / 180
+    const dx = p.x - cx, dy = p.y - cy
+    const cos = Math.cos(-rad), sin = Math.sin(-rad)
+    const lx = cx + dx * cos - dy * sin
+    const ly = cy + dx * sin + dy * cos
+    const R = 7
+    // 旋转柄(顶边中点上方 26px)
+    if (Math.abs(lx - cx) <= 8 && Math.abs(ly - (y - 26)) <= 8) return 'rotate'
+    const pts: Record<ImageHandleDir, [number, number]> = {
+      nw: [x, y], n: [x + w / 2, y], ne: [x + w, y], e: [x + w, y + h / 2],
+      se: [x + w, y + h], s: [x + w / 2, y + h], sw: [x, y + h], w: [x, y + h / 2],
+    }
+    for (const dir of IMAGE_HANDLE_DIRS) {
+      const [hx, hy] = pts[dir]
+      if (Math.abs(lx - hx) <= R && Math.abs(ly - hy) <= R) return dir
+    }
+    return null
+  }
+  /** 设选中浮动图并刷新选框(-1 清)。 */
+  private selectImage(idx: number): void {
+    if (this.selectedImageIdx === idx) return
+    if (this.cropModeIdx >= 0 && this.cropModeIdx !== idx) this.cropModeIdx = -1 // 换选/取消 → 退裁剪
+    this.selectedImageIdx = idx
+    this.overlays.setSelectedImage(idx)
+  }
 
   // ---- resize → 命令栈记账(仅 editable;E3.5) ----
   /** 拖拽起始:editable 时捕获 baseline + 起始维度信息(供 undo / dim-change)。 */
@@ -1205,6 +1380,14 @@ export class ViewerController {
    *  5. 没被 prevent + items 非空 → 弹内置浮层;无论是否弹,都触发 `onContextMenuShow`(让用户也能自渲染)
    */
   onContextMenu(e: MouseEvent): void {
+    // 浮动图右键(editable):命中浮动图 → 弹图片菜单(嵌入/预览/重置大小/删除),优先于单元格菜单
+    const pImg = this.editCfg.editable ? this.localXY(e) : null
+    const imgIdx = pImg ? this.imageHitAt(pImg) : -1
+    if (imgIdx >= 0) {
+      const items = this.buildImageContextMenuItems(imgIdx)
+      if (items.length) { e.preventDefault(); this.menuHost.show(e.clientX, e.clientY, items) }
+      return
+    }
     const ctx = this.buildContextMenuCtx(e)
     if (!ctx) return
     let items = this.buildBuiltinContextMenuItems(ctx) // 只读模式也给(只含复制等不改数据的项),编辑模式给全套
@@ -1458,6 +1641,17 @@ export class ViewerController {
     } else {
       const cell = r.cellAtScreen(this.view, p.x, p.y)
       if (!cell) return
+      // 双击图片 → 全屏看原图(对齐 WPS)。**只读 / 可编辑两种模式都生效**;图不进文本编辑。
+      // 浮动图盖在格上优先命中,其次单元格内嵌图(DISPIMG)。lightbox 关闭时回落到编辑/事件路径。
+      if (this.lightboxEnabled) {
+        const imgIdx = this.imageHitAt(p)
+        if (imgIdx >= 0) {
+          const img = this.sheet?.images[imgIdx]
+          if (img?.src) { this.openImageLightbox(img.src, `image-${imgIdx + 1}.${img.mime?.split('/')[1] || 'png'}`, img.mime); return }
+        }
+        const ci = this.getCellImageAt(cell.row, cell.col)
+        if (ci?.src) { this.openImageLightbox(ci.src, `${ci.id}.${ci.mime?.split('/')[1] || 'png'}`, ci.mime); return }
+      }
       // 可编辑 → 双击进入编辑;否则发双击事件(向后兼容)
       if (this.editCfg.editable && this.isCellEditable(cell.row, cell.col)) this.beginEdit(cell.row, cell.col)
       else this.hooks.onCellDblClick(cell.row, cell.col, r.cellText(cell.row, cell.col))
@@ -1478,6 +1672,22 @@ export class ViewerController {
       this.cancelFormatPainter()
       e.preventDefault()
       return
+    }
+    // 选中浮动图时:Esc(裁剪中→退裁剪,否则取消选中);Delete/Backspace 删除图片(优先于清单元格内容)
+    if (this.selectedImageIdx >= 0 && this.editCfg.editable && !this.isEditing()) {
+      if (e.key === 'Escape') {
+        if (this.cropModeIdx >= 0) this.exitImageCrop()
+        else { this.selectImage(-1); this.render() }
+        e.preventDefault(); return
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        const idx = this.selectedImageIdx
+        this.selectImage(-1)
+        this.removeImage(idx)
+        this.render()
+        e.preventDefault()
+        return
+      }
     }
     // 编辑模式下的 撤销/重做(Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y)
     if (this.editCfg.editable && (e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
@@ -1501,6 +1711,12 @@ export class ViewerController {
     if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) {
       this.selectAll()
       this.render()
+      e.preventDefault()
+      return
+    }
+    // Ctrl+E 快速填充(Flash Fill):从目标列样例推断左侧源列变换,填其余空行
+    if (this.editCfg.editable && (e.ctrlKey || e.metaKey) && (e.key === 'e' || e.key === 'E')) {
+      this.flashFill()
       e.preventDefault()
       return
     }
@@ -1851,6 +2067,81 @@ export class ViewerController {
     return true
   }
 
+  // ===== WPS「插入 → 图片」(浮动式 / 嵌入到单元格)=====
+  /** 图片插入模式(WPS 图片下拉顶部单选):'float' 浮动式 / 'cell' 嵌入到单元格。默认 float。 */
+  private imageInsertMode: 'float' | 'cell' = 'float'
+  getImageInsertMode(): 'float' | 'cell' { return this.imageInsertMode }
+  setImageInsertMode(mode: 'float' | 'cell'): void { this.imageInsertMode = mode; this.hooks.onRenderTick() /* 刷新工具栏,下拉里模式单选的选中态即时更新 */ }
+  /**
+   * 插入一张图片 blob:mode='cell' 嵌入到单元格(DISPIMG 式,复用 pasteImageBlob);
+   * 'float' 浮动图(锚在活动格 / at,默认 120×90px)。需 editable。单次撤销。
+   */
+  async insertImageBlob(blob: Blob, mode: 'float' | 'cell' = 'float', at?: { row: number; col: number }): Promise<boolean> {
+    if (!this.editCfg.editable || !this.sheet) return false
+    if (mode === 'cell') return this.pasteImageBlob(blob, at)
+    const sel = this.getSelection()
+    const start = at ?? this.selActive ?? (sel ? { row: sel.top, col: sel.left } : { row: 0, col: 0 })
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    const mime = blob.type || 'image/png'
+    const dataUrl = await blobToDataUrl(blob)
+    // WPS 式初始尺寸:物理尺寸(自然像素 ÷ 图片DPI × 96)+ 上限拦截(最长边 ≤ 600px);对齐 WPS,避免高像素照片巨大
+    const natural = await decodeImageSize(dataUrl)
+    const dim = computeInsertSize(natural, parseImageDpi(bytes, mime))
+    const idx = this.addImage({ src: dataUrl, bytes, mime, from: { col: start.col, row: start.row, colOffEmu: 0, rowOffEmu: 0 }, extWidthEmu: pxToEmu(dim.width), extHeightEmu: pxToEmu(dim.height) })
+    if (idx < 0) return false
+    // 浮动图是 DOM overlay(<img>),render() 只 position 现有元素 → 新增图必须 build 重建 overlay 才显示
+    if (this.renderer) void this.overlays.build(this.sheet, this.renderer, this.view)
+    this.render()
+    this.selectCell(start.row, start.col) // 选中锚点格,便于随后拖拽/嵌入
+    return true
+  }
+  /**
+   * WPS「图片 → 本地图片 / 批量插图」:弹系统文件选择器,选中的图片按 mode 插入。
+   * 批量(multiple)时依次向下错开一行/一格避免叠一起。需 editable(且浏览器环境)。
+   */
+  openImagePicker(mode: 'float' | 'cell' = this.imageInsertMode, opts?: { multiple?: boolean }): boolean {
+    if (!this.editCfg.editable || !this.sheet || typeof document === 'undefined') return false
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'image/*'
+    if (opts?.multiple) input.multiple = true
+    input.style.position = 'fixed'
+    input.style.left = '-9999px'
+    input.addEventListener('change', () => {
+      const files = Array.from(input.files ?? [])
+      const base = this.selActive ?? (this.getSelection() ? { row: this.getSelection()!.top, col: this.getSelection()!.left } : { row: 0, col: 0 })
+      void (async () => {
+        // 超大图(> 1MB)→ 弹框问是否压缩(一次决定应用到本批所有超大图)
+        const oversized = files.filter((f) => f.size > OVERSIZE_BYTES)
+        let compress = false
+        if (oversized.length) {
+          const choice = await this.promptImageOversize(oversized.length, oversized.reduce((s, f) => s + f.size, 0))
+          if (choice === null) { input.remove(); return } // 取消整批
+          compress = choice
+        }
+        for (let i = 0; i < files.length; i++) {
+          const blob = compress && files[i].size > OVERSIZE_BYTES ? await compressImageBlob(files[i]) : files[i]
+          await this.insertImageBlob(blob, mode, { row: base.row + i, col: base.col })
+        }
+        input.remove()
+      })()
+    }, { once: true })
+    document.body.appendChild(input)
+    input.click()
+    return true
+  }
+  /** 弹"图片较大是否压缩"框;resolve true=压缩 / false=保持原图 / null=取消整批。 */
+  private promptImageOversize(count: number, totalBytes: number): Promise<boolean | null> {
+    return new Promise((resolve) => {
+      this.imageOversizeDialog.show({
+        count,
+        totalBytes,
+        onCompress: () => resolve(true),
+        onKeep: () => resolve(false),
+        onCancel: () => resolve(null),
+      })
+    })
+  }
   /** 把一张图片 blob 落到活动格(转内嵌图);剪贴板单图粘贴 / 拖文件进网格用。 */
   async pasteImageBlob(blob: Blob, at?: { row: number; col: number }): Promise<boolean> {
     if (!this.editCfg.editable || !this.sheet) return false
@@ -1859,7 +2150,14 @@ export class ViewerController {
     const bytes = new Uint8Array(await blob.arrayBuffer())
     const mime = blob.type || 'image/png'
     const idx = this.addImage({ src: '', bytes, mime, from: { col: start.col, row: start.row, colOffEmu: 0, rowOffEmu: 0 }, extWidthEmu: pxToEmu(96), extHeightEmu: pxToEmu(96) })
-    return idx >= 0 ? this.convertImageToCell(idx, start.row, start.col) : false
+    if (idx < 0) return false
+    const ok = this.convertImageToCell(idx, start.row, start.col)
+    if (ok) {
+      if (this.renderer) void this.overlays.build(this.sheet, this.renderer, this.view) // 清掉转换前的浮动 overlay
+      this.selectCell(start.row, start.col)
+      this.render() // 内嵌图画在 canvas(getCellImageEl 异步解码后重绘)
+    }
+    return ok
   }
 
   /**
@@ -2698,6 +2996,70 @@ export class ViewerController {
     this.render()
   }
 
+  /** 多关键字排序(WPS 自定义排序);在自动筛选数据区内按 keys 依次比较,稳定,空值恒末尾。需 autoFilter。 */
+  sortByKeys(keys: { col: number; dir: 'asc' | 'desc' }[]): boolean {
+    const r = this.renderer
+    const s = this.sheet
+    if (!r || !s?.autoFilterRange || !keys.length) return false
+    const af = s.autoFilterRange
+    const top = af.top + 1
+    const bottom = this.filterDataBottom()
+    const left = af.left
+    const right = af.right
+    if (bottom <= top) return false
+    for (const m of s.merges) if (!(m.bottom < top || m.top > bottom || m.right < left || m.left > right)) return false
+    this.resetFilter(s)
+    type Entry = { keys: CellModel['raw'][]; cells: CellModel[]; rowInfo: RowInfo | undefined }
+    const entries: Entry[] = []
+    for (let row = top; row <= bottom; row++) {
+      const cells: CellModel[] = []
+      for (let c = left; c <= right; c++) { const cell = s.cells.get(cellKey(row, c)); if (cell) cells.push(cell) }
+      entries.push({ keys: keys.map((k) => s.cells.get(cellKey(row, k.col))?.raw ?? null), cells, rowInfo: s.rows.get(row) })
+    }
+    const order = entries.map((_, i) => i)
+    order.sort((a, b) => {
+      for (let ki = 0; ki < keys.length; ki++) {
+        const sign = keys[ki].dir === 'asc' ? 1 : -1
+        const ka = entries[a].keys[ki]
+        const kb = entries[b].keys[ki]
+        const ba = isBlankValue(ka)
+        const bb = isBlankValue(kb)
+        if (ba && bb) continue
+        if (ba) return 1
+        if (bb) return -1
+        const c = compareCellValues(ka, kb)
+        if (c !== 0) return sign * c
+      }
+      return a - b
+    })
+    for (let row = top; row <= bottom; row++) { for (let c = left; c <= right; c++) s.cells.delete(cellKey(row, c)); s.rows.delete(row) }
+    for (let i = 0; i < order.length; i++) {
+      const targetRow = top + i
+      const e = entries[order[i]]
+      for (const cell of e.cells) { cell.row = targetRow; s.cells.set(cellKey(targetRow, cell.col), cell) }
+      if (e.rowInfo) s.rows.set(targetRow, e.rowInfo)
+    }
+    r.rebuildMetrics()
+    this.refreshContentSize()
+    this.clearSelection()
+    this.hooks.onFilterChange()
+    this.render()
+    return true
+  }
+  /** 打开自定义排序对话框(多关键字)。需 autoFilter(否则不弹)。 */
+  openSortDialog(): boolean {
+    const s = this.sheet
+    if (!s?.autoFilterRange) return false
+    const af = s.autoFilterRange
+    const cols: { index: number; label: string }[] = []
+    for (let c = af.left; c <= af.right; c++) {
+      const header = getCellText(s, af.top, c)
+      cols.push({ index: c, label: header ? `${header}(${colLabel(c)})` : colLabel(c) })
+    }
+    this.sortDialog.show({ columns: cols, onApply: (keys) => { this.sortByKeys(keys) } })
+    return true
+  }
+
   // ====================== 编辑配置(E0:闸门) ======================
 
   /** 设置编辑配置(默认只读;壳在挂载 + props 变化时调) */
@@ -2898,6 +3260,487 @@ export class ViewerController {
     return this.edit.unmergeCells(range)
   }
 
+  // ===== WPS 工具栏样式便利(1.16.0;把已有 setStyle 能力接成"开始"板块工具)=====
+  /** 活动格字体态回显(工具栏 toggle 高亮用)。 */
+  getSelectionFontState(): { bold: boolean; italic: boolean; underline: boolean; underlineStyle?: 'single' | 'double'; name?: string; size?: number } {
+    const a = this.selActive
+    const f = a ? this.edit.getCellSnapshot(a.row, a.col)?.style?.font : null
+    return { bold: !!f?.bold, italic: !!f?.italic, underline: !!f?.underline, underlineStyle: f?.underlineStyle, name: f?.name, size: f?.size }
+  }
+  /** 活动格对齐态回显(工具栏 active 用)。 */
+  getSelectionAlignState(): { hAlign?: HAlign; vAlign?: VAlign; indent?: number } {
+    const a = this.selActive
+    const st = a ? this.edit.getCellSnapshot(a.row, a.col)?.style : null
+    return { hAlign: st?.hAlign, vAlign: st?.vAlign, indent: st?.indent }
+  }
+  /** 切换选区字体粗体/斜体/下划线/删除线(读活动格当前值取反,套整个选区)。 */
+  toggleSelectionFont(prop: 'bold' | 'italic' | 'underline' | 'strike'): boolean {
+    const sel = this.getSelection()
+    if (!sel) return false
+    const a = this.selActive
+    const f = a ? this.edit.getCellSnapshot(a.row, a.col)?.style?.font : null
+    const cur = prop === 'strike' ? !!f?.strike : this.getSelectionFontState()[prop]
+    return this.setStyle(sel, { font: { [prop]: !cur } })
+  }
+  /** 设选区下划线样式:none=无 / single=单下划线 / double=双下划线(WPS 下划线 ▾)。 */
+  setSelectionUnderline(style: 'none' | 'single' | 'double'): boolean {
+    const sel = this.getSelection()
+    if (!sel) return false
+    return style === 'none'
+      ? this.setStyle(sel, { font: { underline: false, underlineStyle: undefined } })
+      : this.setStyle(sel, { font: { underline: true, underlineStyle: style } })
+  }
+  /** 设选区字体名。 */
+  setSelectionFontName(name: string): boolean {
+    const sel = this.getSelection()
+    return sel ? this.setStyle(sel, { font: { name } }) : false
+  }
+  /** 设选区字号(pt)。 */
+  setSelectionFontSize(size: number): boolean {
+    const sel = this.getSelection()
+    return sel ? this.setStyle(sel, { font: { size } }) : false
+  }
+  /** 增/减选区字号(读活动格当前值 ± delta,范围 5~409 同 Excel)。 */
+  adjustSelectionFontSize(delta: number): boolean {
+    const cur = this.getSelectionFontState().size ?? 11
+    return this.setSelectionFontSize(Math.max(5, Math.min(409, cur + delta)))
+  }
+  /** 剪切(复制 + 清内容);需 editable。 */
+  async cutSelection(): Promise<boolean> {
+    const sel = this.getSelection()
+    if (!this.editCfg.editable || !sel) return false
+    await this.copySelection()
+    return this.clearRange(sel)
+  }
+  /** 清除选区格式(字体/填充/边框/对齐/数字格式回默认;不动值);需 editable。 */
+  clearSelectionFormat(): boolean {
+    const sel = this.getSelection()
+    if (!this.editCfg.editable || !sel) return false
+    const none: BorderEdge = { style: 'none', color: '#000000' }
+    return this.setStyle(sel, {
+      font: { bold: false, italic: false, underline: false, strike: false },
+      fill: { type: 'none' },
+      borders: { top: none, bottom: none, left: none, right: none },
+      hAlign: 'general', vAlign: 'bottom', wrapText: false, indent: 0, numFmt: 'General',
+    })
+  }
+  /** 增/减选区小数位(读活动格数字格式,加/减一位 0);常见单段格式;需 editable。 */
+  adjustSelectionDecimals(delta: number): boolean {
+    const sel = this.getSelection()
+    const a = this.selActive
+    if (!this.editCfg.editable || !sel || !a) return false
+    let code = this.edit.getCellSnapshot(a.row, a.col)?.style?.numFmt || 'General'
+    if (code === 'General' || code === '@') code = '0'
+    const m = /\.(0+)/.exec(code)
+    const cur = m ? m[1].length : 0
+    const next = Math.max(0, Math.min(20, cur + delta))
+    const stripped = code.replace(/\.0+/g, '')
+    const pct = stripped.includes('%')
+    const core = stripped.replace('%', '') + (next > 0 ? '.' + '0'.repeat(next) : '')
+    return this.setSelectionNumberFormat(pct ? core + '%' : core)
+  }
+  /** 给当前选区套样式覆盖(单元格样式预设等用);editable 时入命令栈。 */
+  applySelectionStyle(patch: CellStyleOverride): boolean {
+    const sel = this.getSelection()
+    return sel ? this.setStyle(sel, patch) : false
+  }
+  /**
+   * 填充(WPS/Excel 向下/右/上/左):以选区首(尾)行/列为源,复制到其余格。需 editable。
+   *  - 源是**公式** → 按偏移重写相对引用(=A1 向下 → =A2);否则复制值。
+   *  - `mode`:all=值+格式(默认,同 Ctrl+D)/ values=仅值 / formats=仅格式。单次撤销。
+   */
+  fillSelection(dir: 'down' | 'right' | 'up' | 'left', mode: 'all' | 'values' | 'formats' = 'all'): boolean {
+    const sel = this.getSelection()
+    const sheet = this.sheet
+    if (!this.editCfg.editable || !sel || !sheet) return false
+    const valueFor = (srcRow: number, srcCol: number, row: number, col: number): CellValue | undefined => {
+      if (mode === 'formats') return undefined
+      const sc = sheet.cells.get(cellKey(srcRow, srcCol))
+      if (sc?.type === 'formula' && sc.formula) return offsetFormulaRefs(sc.formula, row - srcRow, col - srcCol)
+      return getCellValue(sheet, srcRow, srcCol)
+    }
+    const styleFrom = (r: number, c: number) => (mode !== 'values' ? { row: r, col: c } : undefined)
+    const jobs: { row: number; col: number; value?: CellValue; styleFrom?: { row: number; col: number } }[] = []
+    const vertical = dir === 'down' || dir === 'up'
+    if (vertical) {
+      const srcRow = dir === 'down' ? sel.top : sel.bottom
+      if (sel.bottom === sel.top) return false
+      for (let col = sel.left; col <= sel.right; col++)
+        for (let row = sel.top; row <= sel.bottom; row++) {
+          if (row === srcRow) continue
+          jobs.push({ row, col, value: valueFor(srcRow, col, row, col), styleFrom: styleFrom(srcRow, col) })
+        }
+    } else {
+      const srcCol = dir === 'right' ? sel.left : sel.right
+      if (sel.right === sel.left) return false
+      for (let row = sel.top; row <= sel.bottom; row++)
+        for (let col = sel.left; col <= sel.right; col++) {
+          if (col === srcCol) continue
+          jobs.push({ row, col, value: valueFor(row, srcCol, row, col), styleFrom: styleFrom(row, srcCol) })
+        }
+    }
+    const ok = jobs.length ? this.edit.fillCells(jobs) : false
+    if (ok) this.render()
+    return ok
+  }
+  /** 序列填充(WPS「序列」对话框):方向按选区形状(高≥宽→向下,否则向右),首格为起点,按 spec 生成后续。 */
+  fillSeries(spec: SeriesSpec): boolean {
+    const sel = this.getSelection()
+    const sheet = this.sheet
+    if (!this.editCfg.editable || !sel || !sheet) return false
+    const jobs: { row: number; col: number; value?: CellValue; styleFrom?: { row: number; col: number } }[] = []
+    const vertical = sel.bottom - sel.top >= sel.right - sel.left
+    if (vertical) {
+      const count = sel.bottom - sel.top
+      if (count <= 0) return false
+      for (let col = sel.left; col <= sel.right; col++) {
+        const series = generateSeries(getCellValue(sheet, sel.top, col), count, spec)
+        for (let i = 0; i < series.length; i++) jobs.push({ row: sel.top + 1 + i, col, value: series[i], styleFrom: { row: sel.top, col } })
+      }
+    } else {
+      const count = sel.right - sel.left
+      if (count <= 0) return false
+      for (let row = sel.top; row <= sel.bottom; row++) {
+        const series = generateSeries(getCellValue(sheet, row, sel.left), count, spec)
+        for (let i = 0; i < series.length; i++) jobs.push({ row, col: sel.left + 1 + i, value: series[i], styleFrom: { row, col: sel.left } })
+      }
+    }
+    const ok = jobs.length ? this.edit.fillCells(jobs) : false
+    if (ok) this.render()
+    return ok
+  }
+  /** 打开序列对话框。 */
+  openFillSeriesDialog(): boolean {
+    if (!this.editCfg.editable || !this.getSelection()) return false
+    this.seriesDialog.show({ onApply: (spec) => { this.fillSeries(spec) } })
+    return true
+  }
+  /**
+   * 快速填充(Flash Fill,Ctrl+E):从活动格所在**目标列**已手打的样例,推断左侧源列的变换,
+   * 填其余空行。需 editable + 目标列左侧有源列 + 目标列至少 1 个样例。单次撤销。返回是否填了值。
+   */
+  flashFill(): boolean {
+    const sheet = this.sheet
+    const a = this.selActive
+    if (!this.editCfg.editable || !sheet || !a || a.col === 0) return false
+    const targetCol = a.col
+    // 行范围:多行选区优先;否则用紧邻左列(targetCol-1)含活动行的连续数据块
+    const sel = this.getSelection()
+    let top: number, bottom: number
+    if (sel && sel.bottom > sel.top) { top = sel.top; bottom = sel.bottom }
+    else {
+      const probe = targetCol - 1
+      const maxRow = (sheet.dimension?.rows ?? a.row + 1) - 1
+      top = a.row; while (top > 0 && getCellText(sheet, top - 1, probe).trim() !== '') top--
+      bottom = a.row; while (bottom < maxRow && getCellText(sheet, bottom + 1, probe).trim() !== '') bottom++
+    }
+    // 源列:从 targetCol-1 向左,连续"该范围内有数据"的列
+    let firstCol = targetCol
+    for (let c = targetCol - 1; c >= 0; c--) {
+      let hasData = false
+      for (let r = top; r <= bottom && !hasData; r++) if (getCellText(sheet, r, c).trim() !== '') hasData = true
+      if (!hasData) break
+      firstCol = c
+    }
+    if (firstCol === targetCol) return false // 无源列
+    const sourceCols: number[] = []
+    for (let c = firstCol; c < targetCol; c++) sourceCols.push(c)
+    const rows: string[][] = []
+    const rowIndex: number[] = []
+    const examples: Array<{ row: number; output: string }> = []
+    for (let r = top; r <= bottom; r++) {
+      rows.push(sourceCols.map((c) => getCellText(sheet, r, c)))
+      rowIndex.push(r)
+      const tv = getCellText(sheet, r, targetCol)
+      if (tv.trim() !== '') examples.push({ row: rows.length - 1, output: tv })
+    }
+    if (!examples.length) return false
+    const result = inferFlashFill(rows, examples)
+    if (!result) return false
+    const jobs = result.outputs
+      .filter((o) => getCellText(sheet, rowIndex[o.row], targetCol).trim() === '')
+      .map((o) => ({ row: rowIndex[o.row], col: targetCol, value: o.value as CellValue }))
+    if (!jobs.length) return false
+    const ok = this.edit.setCellsBatch(jobs)
+    if (ok) this.render()
+    return ok
+  }
+  /** 文本↔数值转换(WPS「转换」):text→数值把可解析的文本串改成数字(单次撤销);数值→文本设文本格式。需 editable。 */
+  convertSelection(mode: 'text-to-number' | 'number-to-text'): boolean {
+    const sel = this.getSelection()
+    const sheet = this.sheet
+    if (!this.editCfg.editable || !sel || !sheet) return false
+    if (mode === 'number-to-text') return this.setSelectionNumberFormat('@')
+    const cells: { row: number; col: number; value: CellValue }[] = []
+    for (let row = sel.top; row <= sel.bottom; row++) {
+      for (let col = sel.left; col <= sel.right; col++) {
+        const v = getCellValue(sheet, row, col)
+        if (typeof v === 'string' && v.trim() !== '' && !isNaN(Number(v.trim()))) {
+          cells.push({ row, col, value: Number(v.trim()) })
+        }
+      }
+    }
+    return cells.length ? this.edit.setCellsBatch(cells) : false
+  }
+  /**
+   * 套用表格样式(表头强调 + 隔行底纹 + 边框),一次单次撤销。需 editable + 选区。
+   * preset:`<颜色>-<深浅>`(如 `blue-medium`;颜色 green/blue/orange/red/purple/teal/gray,深浅 light/medium/dark);
+   * 兼容旧值 `green`/`blue`/`plain`。
+   */
+  applyTableStyle(preset: string = 'green'): boolean {
+    const sel = this.getSelection()
+    if (!this.editCfg.editable || !sel) return false
+    const theme = resolveTableStyle(preset)
+    const bd: BorderEdge = { style: 'thin', color: theme.border }
+    const all: { row: number; col: number }[] = []
+    const header: { row: number; col: number }[] = []
+    const band: { row: number; col: number }[] = []
+    for (let r = sel.top; r <= sel.bottom; r++) {
+      for (let c = sel.left; c <= sel.right; c++) {
+        all.push({ row: r, col: c })
+        if (r === sel.top) header.push({ row: r, col: c })
+        else if ((r - sel.top) % 2 === 0) band.push({ row: r, col: c })
+      }
+    }
+    return this.edit.setStyleRegions([
+      { cells: all, patch: { borders: { top: bd, bottom: bd, left: bd, right: bd } } },
+      { cells: header, patch: { font: { bold: true, color: theme.ht }, fill: { type: 'solid', fgColor: theme.h }, hAlign: 'center' } },
+      { cells: band, patch: { fill: { type: 'solid', fgColor: theme.b } } },
+    ])
+  }
+  // ===== 页面设置(1.16.0 页面选项卡,需 editable)=====
+  /** 读当前表页面设置(缺省空对象)。 */
+  getPageSetup(): PageSetupModel {
+    return this.sheet?.pageSetup ?? {}
+  }
+  /** 改页面设置(整体替换,单次撤销)。 */
+  setPageSetup(ps: PageSetupModel): boolean {
+    if (!this.editCfg.editable) return false
+    const ok = this.edit.setPageConfig({ pageSetup: ps })
+    if (ok) this.render()
+    return ok
+  }
+  /** 改分页符(整体替换,单次撤销)。 */
+  setPageBreaks(rows: number[], cols: number[]): boolean {
+    if (!this.editCfg.editable) return false
+    const ok = this.edit.setPageConfig({ pageBreaks: { rows, cols } })
+    if (ok) this.render()
+    return ok
+  }
+  /** 把当前选区设为打印区域。 */
+  setPrintAreaFromSelection(): boolean {
+    const sel = this.getSelection()
+    if (!this.editCfg.editable || !sel) return false
+    const ps = { ...(this.sheet?.pageSetup ?? {}), printArea: { ...sel } }
+    return this.setPageSetup(ps)
+  }
+  /** 在活动行/列切换分页符(有则删,无则加)。 */
+  togglePageBreakAt(kind: 'row' | 'col'): boolean {
+    const a = this.selActive
+    if (!this.editCfg.editable || !a) return false
+    const pb = this.sheet?.pageBreaks ?? { rows: [], cols: [] }
+    const rows = [...(pb.rows ?? [])]
+    const cols = [...(pb.cols ?? [])]
+    if (kind === 'row') { const i = rows.indexOf(a.row); if (i >= 0) rows.splice(i, 1); else rows.push(a.row) }
+    else { const i = cols.indexOf(a.col); if (i >= 0) cols.splice(i, 1); else cols.push(a.col) }
+    return this.setPageBreaks(rows, cols)
+  }
+  /** 清所有分页符。 */
+  clearPageBreaks(): boolean {
+    if (!this.editCfg.editable) return false
+    return this.setPageBreaks([], [])
+  }
+  /** 打开页面设置对话框。 */
+  openPageSetupDialog(): boolean {
+    if (!this.editCfg.editable || !this.sheet) return false
+    this.pageSetupDialog.show({
+      current: this.sheet.pageSetup ?? {},
+      hasSelection: !!this.getSelection(),
+      onApply: (ps) => { this.setPageSetup(ps) },
+      onPrintAreaFromSelection: () => this.setPrintAreaFromSelection(),
+    })
+    return true
+  }
+  // ===== 背景 / 水印(1.16.0)=====
+  getBackground(): SheetBackground | undefined { return this.sheet?.background }
+  getWatermark(): WatermarkModel | undefined { return this.sheet?.watermark }
+  /** 设/清工作表背景图(undefined=清);需 editable。导出经 zip 注入 sheet <picture>。 */
+  setBackground(bg: SheetBackground | undefined): boolean {
+    if (!this.editCfg.editable) return false
+    const ok = this.edit.setPageConfig({ background: bg })
+    if (ok) this.render()
+    return ok
+  }
+  /** 设/清文字水印(undefined=清);需 editable。仅屏幕显示。 */
+  setWatermark(wm: WatermarkModel | undefined): boolean {
+    if (!this.editCfg.editable) return false
+    const ok = this.edit.setPageConfig({ watermark: wm })
+    if (ok) this.render()
+    return ok
+  }
+  /** 打开背景/水印对话框。 */
+  openBackgroundDialog(): boolean {
+    if (!this.editCfg.editable || !this.sheet) return false
+    this.backgroundDialog.show({
+      background: this.sheet.background,
+      watermark: this.sheet.watermark,
+      onApplyBackground: (bg) => this.setBackground(bg),
+      onApplyWatermark: (wm) => this.setWatermark(wm),
+    })
+    return true
+  }
+  /** 求和/统计(WPS 求和 ▾):把 =FN(选区) 写到选区正下方(单行时右侧)的格。需 editable。 */
+  autoSumSelection(fn: 'sum' | 'average' | 'count' | 'max' | 'min' = 'sum'): boolean {
+    const sel = this.getSelection()
+    if (!this.editCfg.editable || !sel) return false
+    const a1 = (r: number, c: number) => `${colLabel(c)}${r + 1}`
+    const range = `${a1(sel.top, sel.left)}:${a1(sel.bottom, sel.right)}`
+    const FN = { sum: 'SUM', average: 'AVERAGE', count: 'COUNT', max: 'MAX', min: 'MIN' }[fn]
+    const tr = sel.bottom > sel.top ? sel.bottom + 1 : sel.top
+    const tc = sel.bottom > sel.top ? sel.left : sel.right + 1
+    return this.editCell(tr, tc, `=${FN}(${range})`)
+  }
+  /** 隐藏/显示选区所在行(WPS 行和列 ▾)。非撤销(可再"显示"还原)。 */
+  setSelectionRowsHidden(hidden: boolean): boolean {
+    const sel = this.getSelection()
+    const sheet = this.sheet
+    if (!this.editCfg.editable || !sel || !sheet) return false
+    for (let row = sel.top; row <= sel.bottom; row++) {
+      const info = sheet.rows.get(row)
+      if (info) info.hidden = hidden
+      else if (hidden) sheet.rows.set(row, { height: sheet.defaultRowHeight, hidden: true })
+    }
+    this.renderer?.rebuildMetrics()
+    this.refreshContentSize()
+    this.render()
+    return true
+  }
+  /** 隐藏/显示选区所在列。 */
+  setSelectionColsHidden(hidden: boolean): boolean {
+    const sel = this.getSelection()
+    const sheet = this.sheet
+    if (!this.editCfg.editable || !sel || !sheet) return false
+    for (let col = sel.left; col <= sel.right; col++) {
+      const info = sheet.columns.get(col)
+      if (info) info.hidden = hidden
+      else if (hidden) sheet.columns.set(col, { width: sheet.defaultColWidth, hidden: true })
+    }
+    this.renderer?.rebuildMetrics()
+    this.refreshContentSize()
+    this.render()
+    return true
+  }
+  /** 最适合选区行高/列宽(WPS 行和列 ▾)。 */
+  autoFitSelection(axis: 'row' | 'col'): boolean {
+    const sel = this.getSelection()
+    if (!this.editCfg.editable || !sel) return false
+    return axis === 'col' ? this.autoFitColumns({ from: sel.left, to: sel.right }) > 0 : this.autoFitRows({ from: sel.top, to: sel.bottom }) > 0
+  }
+  /** 当前冻结态(工具栏 active 用)。 */
+  getFreezeState(): { frozenRows: number; frozenCols: number } {
+    return this.sheet?.freeze ?? { frozenRows: 0, frozenCols: 0 }
+  }
+  /**
+   * 冻结(WPS 冻结 ▾):active=活动格(行+列)/ activeRow=只冻行到活动格 / activeCol=只冻列到活动格 /
+   * header=智能识别表头 / firstRow=首行 / firstCol=首列 / none=取消。非撤销(同旧 toggle 行为)。
+   */
+  freezePanes(mode: 'active' | 'activeRow' | 'activeCol' | 'header' | 'firstRow' | 'firstCol' | 'none'): boolean {
+    const sheet = this.sheet
+    if (!sheet) return false
+    const { fr, fc } = this.freezeCountsForMode(mode)
+    this.renderer?.setFreezePreview(null); this.freezePreviewOn = false // 应用即清预览
+    sheet.freeze = { frozenRows: fr, frozenCols: fc }
+    this.renderer?.rebuildMetrics()
+    this.refreshContentSize()
+    this.render()
+    return true
+  }
+  /** 各冻结模式 → {冻结行数 fr, 冻结列数 fc}(freezePanes 应用 / previewFreezeMode 预览共用)。 */
+  private freezeCountsForMode(mode: 'active' | 'activeRow' | 'activeCol' | 'header' | 'firstRow' | 'firstCol' | 'none'): { fr: number; fc: number } {
+    const a = this.selActive
+    let fr = 0
+    let fc = 0
+    if (mode === 'firstRow') fr = 1
+    else if (mode === 'firstCol') fc = 1
+    else if (mode === 'active') { fr = a ? a.row : 1; fc = a ? a.col : 0 }
+    else if (mode === 'activeRow') fr = a ? a.row : 1
+    else if (mode === 'activeCol') fc = a ? a.col : 0
+    else if (mode === 'header' && this.sheet) fr = detectHeaderFreezeRows(this.sheet)
+    return { fr, fc }
+  }
+  private freezePreviewOn = false
+  /** 悬停冻结菜单项时高亮"将冻结的区域"(灰底 + 分割线加重,对齐 WPS)。不改模型。 */
+  previewFreezeMode(mode: 'active' | 'activeRow' | 'activeCol' | 'header' | 'firstRow' | 'firstCol' | 'none'): void {
+    if (!this.sheet || !this.renderer) return
+    const { fr, fc } = this.freezeCountsForMode(mode)
+    const on = fr > 0 || fc > 0
+    this.renderer.setFreezePreview(on ? { rows: fr, cols: fc } : null)
+    this.freezePreviewOn = on
+    this.render()
+  }
+  /** 清除冻结预览(菜单项移出 / 菜单关闭 / 网格交互时调);无预览时空操作不重渲。 */
+  clearFreezePreview(): void {
+    if (!this.renderer || !this.freezePreviewOn) return
+    this.renderer.setFreezePreview(null)
+    this.freezePreviewOn = false
+    this.render()
+  }
+  /** 设选区水平对齐。 */
+  setSelectionHAlign(h: HAlign): boolean {
+    const sel = this.getSelection()
+    return sel ? this.setStyle(sel, { hAlign: h }) : false
+  }
+  /** 设选区垂直对齐。 */
+  setSelectionVAlign(v: VAlign): boolean {
+    const sel = this.getSelection()
+    return sel ? this.setStyle(sel, { vAlign: v }) : false
+  }
+  /** 增减选区缩进(下限 0)。 */
+  adjustSelectionIndent(delta: number): boolean {
+    const sel = this.getSelection()
+    if (!sel) return false
+    const cur = this.getSelectionAlignState().indent ?? 0
+    return this.setStyle(sel, { indent: Math.max(0, cur + delta) })
+  }
+  /** 给选区加/清框线(WPS 全项):所有/无/外侧/上/下/左/右。单/外侧边用 setStyleRegions 精确到边界格,单次撤销。 */
+  setSelectionBorders(kind: 'all' | 'none' | 'outer' | 'top' | 'bottom' | 'left' | 'right', color = '#000000'): boolean {
+    const sel = this.getSelection()
+    if (!this.editCfg.editable || !sel) return false
+    const line: BorderEdge = { style: 'thin', color }
+    const none: BorderEdge = { style: 'none', color: '#000000' }
+    if (kind === 'all') return this.setStyle(sel, { borders: { top: line, bottom: line, left: line, right: line } })
+    if (kind === 'none') return this.setStyle(sel, { borders: { top: none, bottom: none, left: none, right: none } })
+    const cellsOf = (t: number, l: number, bt: number, r: number) => {
+      const cs: { row: number; col: number }[] = []
+      for (let row = t; row <= bt; row++) for (let col = l; col <= r; col++) cs.push({ row, col })
+      return cs
+    }
+    const regions: { cells: { row: number; col: number }[]; patch: CellStyleOverride }[] = []
+    if (kind === 'outer' || kind === 'top') regions.push({ cells: cellsOf(sel.top, sel.left, sel.top, sel.right), patch: { borders: { top: line } } })
+    if (kind === 'outer' || kind === 'bottom') regions.push({ cells: cellsOf(sel.bottom, sel.left, sel.bottom, sel.right), patch: { borders: { bottom: line } } })
+    if (kind === 'outer' || kind === 'left') regions.push({ cells: cellsOf(sel.top, sel.left, sel.bottom, sel.left), patch: { borders: { left: line } } })
+    if (kind === 'outer' || kind === 'right') regions.push({ cells: cellsOf(sel.top, sel.right, sel.bottom, sel.right), patch: { borders: { right: line } } })
+    return regions.length ? this.edit.setStyleRegions(regions) : false
+  }
+  /** 合并居中(WPS 合并居中):合并选区 + 锚点水平居中/垂直居中。 */
+  mergeCenterSelection(): boolean {
+    const sel = this.getSelection()
+    if (!this.editCfg.editable || !sel) return false
+    const ok = this.mergeCells(sel)
+    if (ok) this.setStyle({ top: sel.top, left: sel.left, bottom: sel.top, right: sel.left }, { hAlign: 'center', vAlign: 'middle' })
+    return ok
+  }
+  /** 清除(WPS 清除菜单):all=全部(删格)/ content=内容 / formats=格式 / comments=批注。单次撤销。 */
+  clearSelectionCells(mode: 'all' | 'content' | 'formats' | 'comments'): boolean {
+    const sel = this.getSelection()
+    if (!this.editCfg.editable || !sel) return false
+    if (mode === 'content') return this.clearRange(sel)
+    if (mode === 'formats') return this.clearSelectionFormat()
+    const ok = this.edit.clearCellsSnapshot(sel, mode) // 'all' | 'comments'
+    if (ok) this.render()
+    return ok
+  }
+
   // ---- 图片编辑(E6;浮动/嵌入 增删移改) ----
   /** 读当前表全部图片锚点(克隆)。 */
   getImages(): ImageAnchor[] {
@@ -2913,7 +3756,15 @@ export class ViewerController {
   }
   /** 删一张图。 */
   removeImage(index: number): boolean {
-    return this.edit.removeImage(index)
+    const ok = this.edit.removeImage(index)
+    if (ok) this.afterImageStructChange() // 清选中 + 重建 overlay(移除的 <img> el)
+    return ok
+  }
+  /** 图片增删/互转后:清选中态 + 重建 overlay(<img> el 随 sheet.images 增删)+ 重绘。 */
+  private afterImageStructChange(): void {
+    this.selectImage(-1)
+    if (this.sheet && this.renderer) void this.overlays.build(this.sheet, this.renderer, this.view)
+    this.render()
   }
   /** 移动图片(屏幕像素增量);editable 时入命令栈 + 发 image-change。 */
   moveImage(index: number, dxPx: number, dyPx: number): boolean {
@@ -2922,6 +3773,82 @@ export class ViewerController {
   /** 缩放图片(目标屏幕像素宽高);editable 时入命令栈 + 发 image-change。 */
   resizeImage(index: number, widthPx: number, heightPx: number): boolean {
     return this.editImageRect(index, (rect) => ({ ...rect, width: Math.max(8, widthPx), height: Math.max(8, heightPx) }))
+  }
+  /** 设浮动图旋转角(顺时针度,自动归一 0~359);editable 时入命令栈 + 重绘。 */
+  setImageRotation(index: number, deg: number): boolean {
+    const img = this.sheet?.images[index]
+    if (!this.editCfg.editable || !img) return false
+    this.edit.ensureBaseline()
+    const before = cloneImageAnchor(img)
+    img.rotation = (((Math.round(deg) % 360) + 360) % 360) || undefined
+    this.edit.recordImageEdit(index, before, cloneImageAnchor(img))
+    this.render()
+    return true
+  }
+  /** 在当前角度上增量旋转(+90 右转 / -90 左转);editable。 */
+  rotateImage(index: number, deltaDeg: number): boolean {
+    const img = this.sheet?.images[index]
+    if (!img) return false
+    return this.setImageRotation(index, (img.rotation || 0) + deltaDeg)
+  }
+  /** 设浮动图裁剪(各边 0~1 比例,undefined=清);editable 入命令栈。 */
+  setImageCrop(index: number, crop: { l: number; t: number; r: number; b: number } | undefined): boolean {
+    const img = this.sheet?.images[index]
+    if (!this.editCfg.editable || !img) return false
+    this.edit.ensureBaseline()
+    const before = cloneImageAnchor(img)
+    img.crop = crop && (crop.l || crop.t || crop.r || crop.b) ? { ...crop } : undefined
+    this.edit.recordImageEdit(index, before, cloneImageAnchor(img))
+    this.render()
+    return true
+  }
+  /** 进入裁剪模式(拖控制点=裁剪);选中该图。需 editable。 */
+  enterImageCrop(index: number): boolean {
+    if (!this.editCfg.editable || !this.sheet?.images[index]) return false
+    this.selectImage(index)
+    this.cropModeIdx = index
+    this.render()
+    return true
+  }
+  /** 退出裁剪模式(保留已裁结果)。 */
+  exitImageCrop(): void {
+    if (this.cropModeIdx < 0) return
+    this.cropModeIdx = -1
+    this.render()
+  }
+  /** 把浮动图恢复为**初始物理尺寸**(像素÷DPI×96 + 上限,同插入时;锚点/位置不变);需 editable。 */
+  async resetImageSize(index: number): Promise<boolean> {
+    const img = this.sheet?.images[index]
+    if (!this.editCfg.editable || !img?.src) return false
+    const natural = await decodeImageSize(img.src)
+    const dim = computeInsertSize(natural, img.bytes ? parseImageDpi(img.bytes, img.mime ?? '') : null)
+    return this.resizeImage(index, dim.width, dim.height)
+  }
+  /** 浮动图右键菜单项(WPS 式:嵌入到单元格 / 预览 / 重置原图大小 / 删除)。 */
+  private buildImageContextMenuItems(imgIdx: number): MenuItem[] {
+    const img = this.sheet?.images[imgIdx]
+    if (!img) return []
+    const ext = img.mime?.split('/')[1] || 'png'
+    return [
+      { label: '图片嵌入到单元格', action: () => { this.convertImageToCellAuto(imgIdx) } },
+      { label: '图片预览', action: () => { if (img.src) this.openImageLightbox(img.src, `image-${imgIdx + 1}.${ext}`, img.mime) } },
+      {
+        label: '图片旋转', children: [
+          { label: '向右旋转 90°', action: () => { this.selectImage(imgIdx); this.rotateImage(imgIdx, 90) } },
+          { label: '向左旋转 90°', action: () => { this.selectImage(imgIdx); this.rotateImage(imgIdx, -90) } },
+          { label: '重置旋转', action: () => { this.selectImage(imgIdx); this.setImageRotation(imgIdx, 0) } },
+        ],
+      },
+      {
+        label: '图片裁剪', children: [
+          { label: '进入裁剪(拖控制点裁剪,点空白/Esc 确认)', action: () => { this.enterImageCrop(imgIdx) } },
+          { label: '重置裁剪', action: () => { this.selectImage(imgIdx); this.setImageCrop(imgIdx, undefined) } },
+        ],
+      },
+      { label: '重置为原图大小', action: () => { void this.resetImageSize(imgIdx) } },
+      { separator: true },
+      { label: '删除图片', action: () => { this.removeImage(imgIdx) } },
+    ]
   }
 
   // ---- WPS 单元格内嵌图(DISPIMG)⇄ 浮动图互转(第二期) ----
@@ -2956,14 +3883,18 @@ export class ViewerController {
     if (!img) return null
     if (!this.renderer) return { row: img.from.row, col: img.from.col }
     const r = anchorRect(this.renderer.metrics, img)
+    // 目标格取图片**左上角**所在格(= 图片锚定/插入所在格),对齐 WPS 内嵌图语义;
+    // 旧版取中心会在图片跨格时嵌到中心格,让人误以为"嵌到了鼠标处而非图片处"。
     return {
-      row: this.renderer.metrics.rowAt(r.top + r.height / 2),
-      col: this.renderer.metrics.colAt(r.left + r.width / 2),
+      row: this.renderer.metrics.rowAt(r.top),
+      col: this.renderer.metrics.colAt(r.left),
     }
   }
   /** 浮动图 → 单元格内嵌图(显式指定目标格);失败返 false。 */
   convertImageToCell(imageIndex: number, row: number, col: number): boolean {
-    return this.edit.convertImageToCell(imageIndex, row, col)
+    const ok = this.edit.convertImageToCell(imageIndex, row, col)
+    if (ok) this.afterImageStructChange()
+    return ok
   }
   /** 选区批量:把"中心格落在 range 内"的所有浮动图就近嵌入,聚合成单次 undo;返回成功嵌入张数。 */
   convertImagesInRangeToCell(range: MergeRange): number {
@@ -3000,7 +3931,10 @@ export class ViewerController {
   /** 浮动图 → 内嵌图(**就近**:图在哪格就嵌哪格,目标由几何反推);失败返 false。 */
   convertImageToCellAuto(imageIndex: number): boolean {
     const at = this.imageCellOf(imageIndex)
-    return at ? this.edit.convertImageToCell(imageIndex, at.row, at.col) : false
+    if (!at) return false
+    const ok = this.edit.convertImageToCell(imageIndex, at.row, at.col)
+    if (ok) this.afterImageStructChange()
+    return ok
   }
   /**
    * 批量把浮动图按"所在单元格"就近嵌入(整表 / 整列)。`col` 给定则只嵌中心落在该列的图。
@@ -3105,6 +4039,9 @@ export class ViewerController {
     const ac = merge ? merge.left : col
     if (!this.isCellEditable(ar, ac)) return false
     const cell = this.sheet.cells.get(cellKey(ar, ac)) ?? null
+    // 单元格内嵌图(DISPIMG)= 图片对象,不进文本编辑(双击/F2/输入即编辑三入口全挡在此);
+    // 替换/删除走右键菜单或 Delete。否则内联编辑器会把 formula+dispImgId 重建丢弃、图消失。
+    if (cell?.dispImgId) return false
     const factory = this.editorResolver?.(cell, { row: ar, col: ac }) ?? defaultCellEditor // E3:内置兜底
     const rect = merge ? this.rectOfRange(merge) : this.rectOf(ar, ac)
     const snapshot = this.edit.getCellSnapshot(ar, ac)
@@ -3138,7 +4075,9 @@ export class ViewerController {
     const style = wrapped ? (value as { style?: CellStyleOverride }).style : undefined
     // 数据验证拦截(stop)→ 不提交,保留编辑器让用户改正(返 false 让编辑器解除提交锁)
     if (!this.passValidation(editing.row, editing.col, val)) return false
-    this.edit.editCell(editing.row, editing.col, val)
+    // 空提交保护(对齐公式栏 commitActiveCellValue):裸值且与原可编辑串相同 → 不入命令栈,免污染 undo。
+    const noop = !style && typeof val === 'string' && val === this.getCellEditString(editing.row, editing.col)
+    if (!noop) this.edit.editCell(editing.row, editing.col, val)
     // E5:编辑器可返 { value, style } → 顺带套自定义编辑样式(要求 2 端到端)
     if (style) this.edit.setStyle({ top: editing.row, left: editing.col, bottom: editing.row, right: editing.col }, style)
     this.hooks.onEditEvent('edit-commit', { cell: editing, value: val })
@@ -3183,6 +4122,13 @@ export class ViewerController {
   }
   print(opts?: PrintOptions): Promise<void> {
     return this.exporter.print(opts)
+  }
+  /** 打印预览:生成分页页图 → 弹全屏预览浮层(内含「打印」= 走 print(同 opts));无可导出表返 false。只读也可用。 */
+  async openPrintPreview(opts?: PrintOptions): Promise<boolean> {
+    const sheets = await this.exporter.buildPrintPages(opts ?? {})
+    if (!sheets.length) return false
+    this.printPreview.show({ sheets, onPrint: () => void this.exporter.print(opts) })
+    return true
   }
   // ---- 数据导出(E8;委托 WorkbookExporter,一份数据层 → xlsx/json/csv) ----
   exportXlsx(opts?: XlsxExportOptions): Promise<Blob> {

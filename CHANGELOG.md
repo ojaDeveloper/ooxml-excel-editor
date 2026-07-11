@@ -2,6 +2,141 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.16.0] - 2026-07-10
+
+> **WPS 式分组 Ribbon(工具板块)** —— 1:1 复刻 WPS 排版:选项卡 → 命名子组 → 大/小按钮混排 + 组名在底 + 组间竖分隔 + 小按钮严格两行。含**统一设置面板** + **板块布局持久化** + **一大批新工具**(把 core 已有能力接成按钮 + 少量新 core 能力)。三壳(Vue3/React/Vue2)1:1。
+>
+> **★ 默认即启用**:既不传 `ribbon` 也不传 `:toolbar` 数组时,**默认渲染内置 WPS 式 Ribbon `DEFAULT_RIBBON`(7 选项卡)**+ 齿轮设置面板。**想切回旧扁平工具栏 → 显式传 `:toolbar` 数组**(如 `['find','filter','sort']`);`ribbon={false}` / `:ribbon="false"` 完全不渲染。〔注:此前迭代中一度以"不传 = 旧扁平栏、零回归"为默认;本版按需求改为**默认开启 Ribbon**,旧栏改为显式 opt-in。〕
+
+### 新增 — WPS 式分组 Ribbon(工具板块)
+
+- **概念**:板块(选项卡)= 一等实体(可自定义名字、随时新建、重新划分);板块内再分**命名子组**(剪贴板/字体/对齐/数字/样式/单元格/编辑…);工具是可被任意组引用的实体。**默认启用内置 `DEFAULT_RIBBON`**;传自定义 **`ribbon: RibbonConfig`**(三壳同名)覆盖布局;传 `:toolbar` 数组切回旧扁平栏。新增中性 `isRibbonMode(ribbon, toolbar)` 判定当前是否 Ribbon 模式(决定齿轮 + 持久化,含默认 Ribbon);`resolveRibbon` 输出加 `ribbonMode` 字段;`DEFAULT_RIBBON` 从 [`ribbon-types.ts`](./src/components/ribbon-types.ts) 导出,三 demo 的 `DEMO_RIBBON` 即从此再导出(单一数据源不漂移)。
+- **WPS 排版 1:1**:面板加高;工具按 `size`(large 图标在上文字在下 / small 小图标)混排;small 按钮用 `'/'`(rowbreak)**严格分两行**(第一行组合框+A⁺A⁻、第二行图标,跟 WPS 一致,非自动折行);字体名/字号是显当前值的组合框;组名居中在底、组间竖分隔;下拉菜单**透出面板**(修了 `overflow-x:auto` 把 `overflow-y` 也算成 auto 导致菜单被裁的坑)。
+- **中性架构**:类型 + 注册表 + 解析/分段器全在中性 TS [`ribbon-types.ts`](./src/components/ribbon-types.ts)(三壳共用):`ToolSection`(含 `groups: ToolGroup[]`)/ `ToolMeta`(含 `size`)/ `TOOL_CATALOG` / 纯函数 `resolveRibbon` / `sectionGroups` / `segmentGroupItems`。行为收敛到中性 [`toolbar-builtins.ts`](./src/components/toolbar-builtins.ts) `buildStyleTool`,三壳 `builtinTool` 委托。Vue3 [`RibbonBar.vue`](./src/components/RibbonBar.vue) 参考实现,React `rxl-rb-*` / Vue2 `renderRibbonPanel()` 1:1 复刻。
+- **切回旧栏**:显式传 `:toolbar` 数组 → 单个不可编辑板块 `__legacy`,单板块**不渲染选项卡/面板**、像素级等同旧扁平工具栏(`ActionToolbar` 仍在,守护 e2e 兜底);`ribbonMode=false` 时不显示齿轮、不并入持久化态。
+
+### 新增 — 统一设置面板 + 板块布局持久化
+
+- **设置面板**(中性 plain DOM [`settings-dialog-host.ts`](./src/components/settings-dialog-host.ts)):齿轮打开。① 工具板块管理 —— 板块 CRUD + ↑↓ 重排;**分组板块**按组管理(新建/改名/删组、组内勾选分配工具 + ↑↓ 重排);扁平板块直接勾选分配。② 视图 —— 运行时缩放。
+- **持久化**([`ribbon-persist.ts`](./src/components/ribbon-persist.ts),localStorage,SSR 安全):改动即存,`mergeUserState` 并入(丢未知 id、回注锁定种子板块,分组板块按组过滤)。新 prop **`ribbonPersistKey`**(缺省内置 key;自定义字符串隔离多实例;`null` 关闭)。"重置板块布局"清存储回默认。
+
+### 新增 — 工具集(WPS「开始/插入/公式/数据/审阅/视图」全套)
+
+- **接线类(走已有 `setStyle` 等,需 `editable`)**:加粗/斜体/下划线/删除线、字体名/字号/增减字号(A⁺A⁻)、框线、填充色/字体颜色(调色板)、清除格式、左中右+上中下对齐、合并、增减缩进、数字格式/货币/百分比/千分位/增减小数位、复制/剪切/粘贴、行和列(插入删除)、批注。
+- **新 core 能力**:**填充**(WPS 式:向下/右/**上/左** 四向;源是**公式**→自动改相对引用 `=A1`→`=A2`[`offsetFormulaRefs`];**序列对话框** 等差/等比/日期[日/工作日/月/年]/步长/终止值[`generateSeries`+`series-dialog-host`];**格式选项** 值+格式/仅值/仅格式;单次撤销[新 `fillCells` 批命令])、**表格样式**(表头强调+隔行底纹+边框,**单次撤销** —— 新加 `setStyleRegions` 批量样式命令,cloneWorkbook 快照)、**单元格样式**(8 预设画廊)、**转换**(文本↔数值)、**自动求和**(=SUM)。全部**入命令栈可撤销**;新方法同时暴露到 `ViewerApi`(三壳绑定)。
+
+### 新增 — 冻结下拉 WPS 1:1(6 项动态标签 + 悬停高亮预览)
+
+- **WPS 式 6 项 + 动态标签**(随活动格变):`冻结至第N行X列`(至活动格,行+列)/ `冻结至第N行`(**只冻行**到活动格)/ `冻结至第X列`(**只冻列**到活动格)/ `冻结表头`(智能识别)/ `冻结首行` / `冻结首列`,已冻结时追加 `取消冻结`。`controller.freezePanes` 加 `activeRow`/`activeCol`/`header` 模式(原 active/firstRow/firstCol/none 不变);标签在中性 [`toolbar-builtins.ts`](./src/components/toolbar-builtins.ts) 用 `getActiveCell()` + `colIndexToLetters` 现算(活动格 A1 时"至活动格/只冻行/只冻列"三项灰)。
+- **冻结表头智能识别**(纯函数 [`model/freeze-header.ts`](./src/core/model/freeze-header.ts) `detectHeaderFreezeRows`,可单测):从顶扫,第一行「所有表列都填满」的行 = 表头,连上方标题行一起冻;**合并区覆盖格不计入填充**(整宽合并标题行不会被误判为满行)。样例(标题+表头)→ 冻前 2 行。
+- **★ 悬停高亮预览**(WPS「一层灰 + 边框加重」):悬停任一冻结项 → canvas 高亮**将冻结的区域**(顶部 N 行 + 左侧 M 列灰底 `rgba(96,105,115,.16)` + 分割线加重 `#3c4149`),直观看清冻结范围;移出 / 应用 / 网格交互即清。`ResolvedToolbarItem` 加 `onHover`/`onHoverEnd`,三壳菜单(ToolbarMenu.vue / React / Vue2)`mouseenter`/`mouseleave` 接入;renderer `setFreezePreview` + `drawFreezePreview`(仅实时视图画,导出件不画);controller `previewFreezeMode`/`clearFreezePreview`(`onMouseDown` 兜底清)。
+
+### 新增 — 页面选项卡 WPS 1:1(批 A:独立下拉拆分)
+
+- **把「页面设置」大对话框拆成 WPS 式独立下拉**(底层能力早已具备,本批纯 UI 接线,零新增 core / 零导出改动):新增 5 个中性工具(全在 [`toolbar-builtins.ts`](./src/components/toolbar-builtins.ts),三壳 + 三 demo 自动 1:1)——
+  - `page-margins`(**页边距 ▾**:普通/窄/宽预设 + 自定义…,勾选反映当前;预设值对齐 Excel/WPS mm)
+  - `page-orientation`(**纸张方向 ▾**:纵向/横向,勾选反映当前)
+  - `paper-size`(**纸张大小 ▾**:A4/A3/Letter,勾选反映当前)
+  - `print-scale`(**打印缩放 ▾**:无缩放 100% / 整表打印在一页(fitToPage)/ 自定义…)
+  - `print-titles`(**打印标题**:开页面设置对话框到标题项)
+- 全部走已有 `getPageSetup()` + `setPageSetup(merge)`(单次撤销、导出往返不变);`page-setup`(合并对话框)保留可用。
+- **`DEFAULT_RIBBON` 页面选项卡重排成 WPS 版式**:页面设置组(页边距/方向/纸张/缩放 大按钮 + 打印区域/打印标题/页面设置 小按钮)· 分页组(分页符)· 背景组(**背景图片**,原「背景水印」按钮改名对齐 WPS,对话框功能不变)· 美化组(表格样式)· 输出组(导出)。
+- 仍未做(批 C,已在难度评估中列出):页眉页脚 · 分页预览/显示分页符 · 文档主题。
+
+### 新增 — 页面选项卡 WPS 1:1(批 B:打印选项 + 打印预览)
+
+- **打印网格线 / 打印行号列标**(WPS 复选式)——新增 `PageSetupModel.printGridLines` / `printHeadings`;工具 `print-gridlines` / `print-headings`(带文字标签的小按钮切换,active 反映当前);`parsePageSetup` 解析 OOXML `<printOptions gridLines/headings>`(往返)、`writePageSetupTo` 回写 `ws.pageSetup.showGridLines`/`showRowColHeaders`(rebuild + overlay 两路径),`pageSetupDefaults` 把网格线喂进我方 PDF/打印底图(行号列标暂不画进底图,仅 .xlsx 往返 + 默认透传)。**小按钮显示文字**:`ResolvedToolbarItem` 加 `showLabel`,三壳(Vue3/React/Vue2)小按钮渲染 `(items || showLabel) && label` 才显字。
+- **打印预览**(WPS「打印预览」)——纯只读可用(不 gate editable):`WorkbookExporter.buildPrintPages()` 复用 `buildSheetImage` + `sliceToPages`(与实际打印同一合成/分页管线)返回每页 canvas;框架无关 [`print-preview-dialog-host.ts`](./src/core/viewer/print-preview-dialog-host.ts) 全屏浮层展示页图 + 上/下页 + 页码 + 打印(走 `print(同 opts)`)+ 关闭(Esc / ← → 翻页);controller `openPrintPreview()` + `ViewerApi`(三壳绑定)。
+- **页面选项卡补齐**:`DEFAULT_RIBBON` 页面 tab 头部加「打印」组(打印预览)+「打印选项」组(打印网格线 / 打印行号列标),更贴 WPS 版式。
+
+### 新增 — 页面设置(页面选项卡·底层)
+
+- **工具**(需 `editable`):`page-setup`(打开对话框:方向/纸张/缩放/页边距 mm/打印区域/打印标题)、`print-area`(设为选区 / 取消)、`page-breaks`(活动行列插入删除分页符 / 全部清除)。
+- **框架无关对话框** [`page-setup-dialog-host.ts`](./src/core/viewer/page-setup-dialog-host.ts)(三壳共用,同 number-format 模式)。
+- **命令 + 撤销**:新 `set-page-config` 命令(替换式,`pageSetup`/`pageBreaks` 各自单次撤销,前态含 `undefined` 也能还原);edit-controller `setPageConfig`;controller `setPageSetup`/`setPageBreaks`/`setPrintAreaFromSelection`/`togglePageBreakAt`/`clearPageBreaks`/`openPageSetupDialog`/`getPageSetup`,全暴露到 `ViewerApi`。
+- **导出 .xlsx 往返**:新 `writePageSetupTo(ws, sheet)` 在 `xlsx-writer` **rebuild + overlay 两路径**都回写 `ws.pageSetup`(orientation/paperSize/scale/fitToPage/margins mm→inch/printArea/printTitlesRow/Column)+ 行分页符;导出后重解析 orientation/纸张/printArea/printTitleRows 存活(单测锁)。
+
+### 新增 — 背景 / 水印
+
+- **背景图片**(WPS「背景」):`background` 工具打开对话框选图片 → 平铺画在网格后(canvas-renderer `drawBackgroundImage`,复用内嵌图缓存加载器)。`SheetModel.background` + controller `setBackground`/`getBackground` + `ViewerApi`。**导出 .xlsx**:ExcelJS 无背景 API,故新 [`ws-background.ts`](./src/core/export/ws-background.ts) 在 zip 层注入 `xl/media` + `xl/worksheets/_rels` image 关系 + sheet `<picture r:id>` + Content_Types(同 wps-cellimages 模式;单测锁 media + `<picture>` 存在)。
+- **文字水印**(WPS「水印」):文字/字号/透明度/颜色/角度,canvas `drawWatermark` 半透明旋转平铺画在网格上。`SheetModel.watermark` + `setWatermark`。**仅屏幕显示,不导出 .xlsx**(Excel 无原生单元格水印)。
+- 二者共用框架无关 [`background-dialog-host.ts`](./src/core/viewer/background-dialog-host.ts) + `set-page-config` 命令(扩 `background`/`watermark` 键,各自单次撤销)。
+
+### 修复
+
+- **Vue 3 defineProps Boolean 转型坑**:`ribbon?: RibbonConfig | false` / `ribbonPersistKey?: string | false` 里的 `false` 会让 Vue 3 把该 prop 当 Boolean prop,**缺省时误转 `false`**(致真实消费方不传 `ribbon` 时整条工具栏被隐藏)。改:`ribbon?: RibbonConfig`(隐藏整条用 `toolbar:false`)、持久化关闭标记 `false`→`null`。三壳统一。
+- **Ribbon 下拉被裁**:分组面板 `overflow-x:auto` 会让 `overflow-y` 也算 `auto`,下拉菜单被面板裁掉/内部滚动。改 `overflow:visible`。
+- **背景图挂错表(多表 + 重排过 sheet)**:[`ws-background.ts`](./src/core/export/ws-background.ts) 原按 `sheetN.xml` 文件编号 positional 定位,当源件在编辑器里重排过 sheet(显示顺序 ≠ 文件编号)时会把背景挂到错误的表。改为按 `workbook.xml` `<sheets>` 顺序 + `workbook.xml.rels`(rId→Target)解析(同 pivot 恢复的按名/rels 映射思路),解析失败回退 positional。加重排回归单测(显示顺序反于文件编号时背景挂到正确表)。
+
+### 待续(本版未做)
+
+- **工作表**(增删/重命名 sheet):需新一层"sheet 变更命令"(模型 mutation + 命令栈 + SheetTabs),独立排。
+- 视觉细节微调(颜色/间距/图标)按需迭代。
+
+### 新增 — 简陋工具深化到 WPS 1:1(接线之后的"做深")
+
+> 前述工具先把 core 能力**接成按钮**;本轮把其中"简化子集"的几个做到跟 WPS 对齐。全部纯增量、默认零回归、三壳共用(走中性 `toolbar-builtins` + controller,壳仅补 `ViewerApi` 绑定)。
+
+- **单元格样式画廊**:8 预设 → **5 组 30+ 预设画廊**(好差适中 / 数据和模型[计算·检查·解释性·警告·链接·输入·注释·输出] / 标题[标题·标题1–4·汇总] / 主题[强调1–6] / 数字格式[货币·货币0·百分比·千位·千位0]),下拉带组名分隔。
+- **表格样式画廊**:3 色 → **3 深浅(浅色/中等深浅/深色)× 7 色(蓝绿橙红紫青灰)= 21 预设**,每项带色块;`applyTableStyle(preset)` 参数放宽为 `<颜色>-<深浅>` 并从基色程序化算表头/隔行/边框(向白混合 / 压暗),兼容旧值 `green`/`blue`/`plain`。
+- **选择性粘贴菜单**:`paste` 变分栏按钮(点=默认;▾ = 粘贴(全部) / 仅值 / 值和格式(合并式) / 粘贴行为…),复用已有 `PasteBehavior` 预设 + `openPasteConfigDialog`。
+- **双下划线**:`Font` 加可选 `underlineStyle?: 'single' | 'double'`(向后兼容,不动既有 boolean 默认);`underline` 工具变分栏按钮(单/双/无);renderer 双线绘制;exceljs **读**(`'double'`/`'doubleAccounting'`→double)+ **写**(`.xlsx` `underline: 'double'`)往返;新 `setSelectionUnderline(none/single/double)`(三壳 `ViewerApi`)。
+- **快速填充 Ctrl+E(Flash Fill)**:新框架无关启发式引擎 [`edit/flash-fill.ts`](./src/core/edit/flash-fill.ts)(零依赖,`synthesizeFlashFill`/`applyFlashProgram`/`inferFlashFill`,core 出口暴露)——从目标列样例推断左侧源列变换(拼接带分隔符 / 分词取段[含 fromEnd 取末段] / 域名账号提取 / 定长子串兜底),填其余空行(单次撤销)。controller `flashFill()`(Ctrl+E 键位 + `flash-fill` 工具 + `ViewerApi` 三壳);诚实边界:不做大小写/格式/条件/数值运算。
+- **WPS「图片」插入工具**:新 `image` 工具(插入 tab)= WPS 图片下拉 1:1 —— 顶部**浮动式/嵌入到单元格**单选(`get/setImageInsertMode`)+ **本地图片(P)** + **批量插图(B)**(依次错开)+ 禁用「手机图片/拍照」。core 新 `insertImageBlob(blob, 'float'|'cell', at?)` + `openImagePicker(mode, {multiple})`(框架无关 `<input type=file>`,浮动图建 dataURL src);三壳 `ViewerApi` 绑定。原 `image-tools`(浮动⇄内嵌 DISPIMG 互转)保留,两者同在插入组。
+
+### 变更 — 默认开启 Ribbon + 设置面板补全 + 齿轮更醒目
+
+- **默认即 Ribbon**(见本版顶部说明):`resolveRibbon` 默认分支改走 `DEFAULT_RIBBON`;三 demo `ribbonMode` 默认 `true`(与库默认一致),demo 一进来即 WPS Ribbon。
+- **设置面板加「常规」tab**:原「视图」tab → **「常规」**,新增 **编辑模式**开关 + **内嵌图贴合**(cellImageFit:拉伸铺满/等比留白/等比裁剪)+ 保留缩放。切换即 `onRuntimeChange({editable/cellImageFit})` → 组件运行时覆盖(`editableOverride`/`cellImageFitOverride`,`effectiveEditConfig` 用 `override ?? prop`;父组件更新 prop 时清覆盖让 prop 做主)+ 新 **`update:editable`/`update:cellImageFit`** 事件(Vue3/Vue2)/ **`onEditableChange`/`onCellImageFitChange`** 回调(React),三 demo `v-model`/回调双向同步。数据透视表/条件格式仍由 props 开启(面板内注明)。
+- **设置面板加「粘贴」tab**:把原独立的「⚙ 粘贴配置」并进设置面板 —— 7 项粘贴行为下拉(字体样式/填充/行高/列宽/目标合并/源合并/图片)+ 覆盖式/仅值两预设,改即 `setPasteBehavior` 生效。字段与 `paste-config-host` 同源(导出 `PASTE_BEHAVIOR_FIELDS` 复用,UI 1:1)。三 demo 顶栏冗余的「⚙ 粘贴配置」按钮移除(编程 `openPasteConfigDialog()` API + 独立对话框仍保留)。
+- **齿轮更醒目**:此前齿轮是无边框浅灰纯图标(易被忽略)→ 改为**带边框 + 「设置」文字**的胶囊按钮(三壳 `ribbon-gear`/`rxl-ribbon-gear`/`ov-ribbon-gear` 同款),hover 变绿。
+
+### 新增 — 标题栏附文件信息(源文件大小 + 数据体积 + 堆增量)
+
+- 标题栏文件名后附:**源文件 X**(sourceBuffer 字节,**精确** = .xlsx 磁盘大小;JSON 数据源无则不显示)· **数据约 Y**(新 core `estimateWorkbookBytes`:图片/媒体字节精确累加 + 单元格/字符串/样式按条目估算,**确定性、跨浏览器一致**;≠真实堆,实际堆约 1.5~3x,tooltip 注明)· **堆约 Z·粗略**(`readHeapUsed` 读 `performance.memory.usedJSHeapSize` 加载前后增量,**仅 Chromium、整页口径、被安全分桶粗化**,tooltip 注明)。
+- 诚实边界:「仅 Excel 部分的真实堆占用」JS 层面**无法精准测量**(无按对象/模块的内存 API;`performance.memory` 整页+粗+仅 Chromium;`measureUserAgentSpecificMemory` 要跨源隔离且整页)。故提供"确定性数据体积估算"(准)+"整页堆增量"(粗)两个口径,各自标注。core 出 `estimateWorkbookBytes`/`formatBytes`/`readHeapUsed`;三壳标题栏 1:1。
+
+### 新增 — WPS 浮动图(第一批:原图尺寸 + 右键菜单)
+
+- **初始尺寸对齐 WPS(DPI 物理尺寸 + 上限)**:插入浮动图不再死写 120×90,也**不是**纯像素(纯像素对高像素照片会巨大)。而是按 WPS/Excel 的**物理尺寸** = 自然像素 ÷ **图片DPI** × 96 —— 新 [`image-dpi.ts`](./src/core/edit/image-dpi.ts) 解析 PNG `pHYs` / JPEG JFIF 密度拿真实 DPI(解不出兜底 96);再**上限拦截**(最长边 ≤ 600px,超了等比缩)防极端巨图。`computeInsertSize`/`parseImageDpi` 纯函数可单测。起点是活动格(光标所在格)。
+- **浮动图右键菜单**(WPS 式):右键命中浮动图 → `图片嵌入到单元格` / `图片预览` / `重置为原图大小` / `删除图片`(复用 `convertImageToCellAuto` / `openImageLightbox` / 新 `resetImageSize` / `removeImage`);优先于单元格右键菜单。
+
+### 新增 — WPS 浮动图(第二批:调整大小 8 控制点)
+
+- **选中态 + 8 控制点拖拽 resize**:点浮动图 → 画绿色选框 + 8 控制点(nw/n/ne/e/se/s/sw/w,DOM 叠加层,`OverlayManager` 画);拖控制点改尺寸(角点改两维、边点改单维,锚对边,最小 12px 防翻转),入命令栈可撤销。选中态:Esc 取消、Delete/Backspace 删图、点空白/切表自动取消。图片增删/互转后清选中 + 重建 overlay(`afterImageStructChange`)。
+- **DPR 安全**:控制点命中 `imageHandleAt` 走 `localXY`(CSS px)+ `metrics`,选框/控制点定位与 `<img>` 同象限、同 CSS 像素坐标系 —— 系统缩放/Retina 下点得准(遵守 [CLAUDE.md](./CLAUDE.md) 新钉的"屏幕分辨率安全"红线)。三壳零改动自动获得(壳只转发鼠标/键盘事件给 core)。
+
+### 新增 — WPS 浮动图(第三批:超大图压缩提示)
+
+- **超大图(>1MB)插入前弹框问是否压缩**:框架无关 [`image-oversize-dialog-host.ts`](./src/core/viewer/image-oversize-dialog-host.ts)(三壳共用)—— 压缩 / 保持原图 / 取消。选压缩走 [`image-compress.ts`](./src/core/edit/image-compress.ts):canvas 等比降采样到最长边 ≤ 1600px + JPEG 0.82 重编码(压完更大则退回原图);批量插入时一次决定应用到本批所有超大图。
+
+### 新增 — WPS 浮动图(第四批:旋转)
+
+- **旋转**:`ImageAnchor.rotation`(顺时针度,0~359)。渲染:浮动 `<img>` + 选框整组 CSS `transform:rotate`(围绕中心)。交互:选中态多一个**旋转柄**(顶边上方圆点),拖它自由旋转;右键菜单「图片旋转 → 向右/向左 90° / 重置」。命令栈可撤销。控制器 `setImageRotation`/`rotateImage`(+ `ViewerApi` 三壳)。
+- **DPR + 旋转协同**:控制点/旋转柄命中把鼠标点**绕图心反旋转**回局部坐标系再判(`imageHandleAt`),resize 位移也反旋转 → 旋转后 8 控制点、旋转柄仍点得准、缩放手感自然(仍走 `localXY`+`metrics`,DPR 安全)。
+- **导出回写暂缺(诚实说明)**:旋转是**屏幕 + 模型**完整;`.xlsx` 导出 `<a:xfrm rot>` 需 zip 层注入(ExcelJS 无此 API),为避免未充分验证的脆弱 XML 注入,**列为后续**,当前导出不含旋转角。
+
+### 新增 — WPS 浮动图(第五批:裁剪)
+
+- **裁剪**:`ImageAnchor.crop`(各边 0~1 隐藏比例,同 OOXML blipFill `srcRect`)。**渲染重构**:浮动图从裸 `<img>` 改成 `外层容器(overflow:hidden = ext 框)+ 里层 <img>`;裁剪时里层 img 放大到 `1/(1-l-r)` 宽 / `1/(1-t-b)` 高并左上偏移,让可见区填满容器(容器裁掉溢出)。旋转 transform 移到外层容器。
+- **裁剪交互**:右键「图片裁剪 → 进入裁剪」进裁剪模式(拖 8 控制点=裁对应边,可见区至少留 10%),点空白 / Esc 确认退出;「重置裁剪」清除。命令栈可撤销(`cloneImageAnchor` 深拷 crop)。控制器 `setImageCrop`/`enterImageCrop`/`exitImageCrop`(+ `ViewerApi` 三壳)。
+- **导出回写暂缺**:同旋转,`.xlsx` 的 `srcRect` 需 zip 层注入,列为后续;当前导出不含裁剪。OCR「提取文字」需外部 OCR 引擎(Tesseract.js/云),不内置。
+
+### 修复 — 插入图片相关
+
+- **浮动图插入后不显示**:`render()` 只 `overlays.position()`(重定位现有 `<img>`),不 `overlays.build()`(据 `sheet.images` 创建 `<img>`)→ 新插入的浮动图没有 DOM 元素、渲染不出来。`insertImageBlob`(float)/ `pasteImageBlob`(cell)插入后显式 `overlays.build()` + `render()` + 选中锚点格。(内嵌图画在 canvas 走 `getCellImageEl` 不受影响。)
+- **冻结表里浮动图被"限死在小范围/拖不出去"**:两处叠加 ——(a)`setImageRect`(拖拽/移动)把锚点收敛成 `from={row:0,col:0}`+大偏移,`OverlayManager.quadrantOf` 又按 `from.row/col` 判象限 → 冻结表(如样例 xSplit=1/ySplit=2)下落 A1 的图被判进**极小的冻结角象限**(1列×2行)、被 `overflow:hidden` 裁死;(b)**拖拽只走 `position()` 不 `rebuild`**,而象限只在 `build()` 里定 → 拖出冻结区时 `<img>` 一直留在冻结角容器里出不来。修:① `quadrantOf` 改按图片**左上角实际落点**(`anchorRect`)相对冻结像素边界判象限;② **`position()` 每帧重判象限**,跨界(冻结↔正文)时把 `<img>` 迁到新象限容器再定位。现在冻结表里也能把浮动图从冻结角自由拖到正文区、全尺寸显示。无冻结不受影响。
+- **图片下拉「嵌入到单元格」选不了**:模式单选点击后菜单立即关闭、选中态不刷新 → 像"没选上"。给 `ResolvedToolbarItem` 加 **`keepOpen`**(三壳 onPick respect:点了不关菜单),模式单选设 `keepOpen`;`setImageInsertMode` 触发 `onRenderTick` 让选中态即时更新。现可"选模式 → 点本地图片/批量插图"一气呵成。
+- **浮动图拖进冻结区只剩左上角**:上一条只修了图片**左上角**落在冻结带时的判象限;但一幅**跨越冻结分割线**的浮动图(左上角进冻结带、其余在正文),`quadrantOf` 仍把它整幅判进极小的冻结象限(如 corner=1列×2行),被 `overflow:hidden` 裁成左上一小块;拖离才恢复。修:`quadrantOf` 改为**只有整幅图都落在冻结带内**才钉到冻结象限(`rect.top+height ≤ frozenHeight` / `rect.left+width ≤ frozenWidth`),跨界图归 `main` —— 由 `main` 象限在分割线处自然裁剪(等同 Excel/WPS 滚动到冻结线的行为),图整体可见。小图钉在冻结表头(整幅在带内)仍照常固定。
+- **浮动图「嵌入到单元格」嵌错格(取中心而非图片处)**:`imageCellOf` 用图片**中心**反推目标格,图片跨格时会嵌到中心所在格,让人误以为"嵌到了鼠标处而非图片处"。改取图片**左上角**所在格(= 图片锚定/插入所在格),对齐 WPS 内嵌图语义。影响右键「图片嵌入到单元格」/「将此处浮动图嵌入单元格」及整列/整表批量嵌入的目标判定。
+- **★ 双击「单元格内嵌图(DISPIMG)」格 → 图变文本框、图丢失**(编辑写入层语义缺陷,非外观):内嵌图本质是**公式格**(`formula:'=DISPIMG("id",1)'` + `dispImgId`),渲染器据 `dispImgId` 画图。双击 → 内联编辑器用**格式化结果**(DISPIMG 结果空)播种、提交走 `setCellValue/inferCell` **重建新 CellModel**,丢掉 `formula` + `dispImgId` → 下帧画文字,图永久消失。工具插入图与原始文件图**单元格形状完全一致**,所以两者同样丢(此前 `imageCellOf` 改动没引入不一致,只是让用户更易点到图片本格而暴露此 bug)。**取向(WPS 一致)= 内嵌图格当图片对象、不进文本编辑**:`beginEdit` 见 `cell.dispImgId` 直接返 false,一处挡住双击 / F2 / 键入即编辑三入口;替换/删除走右键菜单或 Delete。**加固**:`dispImgIdOf` 迁入 model 层([`model/dispimg.ts`](./src/core/model/dispimg.ts),parser re-export),`inferCell` 写入 `=DISPIMG(...)` 公式时**自动派生 `dispImgId`**(与 parser 回填同源、单一真相源),杜绝任何写入路径(公式栏/程序化)再把图写丢。
+- **★ 双击图片应全屏看原图(WPS 一致),且只读/可编辑都生效**:内嵌图格改为"不进编辑"后只是拦住(无反馈),但 WPS 双击图片是**全屏展示原图**。改:`onDblClick` 命中图片(浮动图优先,其次单元格内嵌图 DISPIMG)→ `openImageLightbox` 全屏原图 + 下载,**只读 / 可编辑两种模式一致**,不进文本编辑。**同时移除**此前"只读模式单击即放大" —— 它与双击放大冲突(单击先开灯箱、双击第二下点到背景又把它关掉,产生竞态/闪烁)且非 WPS 行为;现单击仅选中,放大统一走**双击**(或右键「查看大图」),单一入口无竞态。
+- **★ 双击公式格丢公式 / 双击格式化数值变文本**(与上同根因,用户要求一并修):内联编辑器一直用 `snapshot.text`(**格式化显示文本**)播种 —— 双击公式格显示的是结果、回车即把公式覆盖成字面值;双击 `¥5,999.00` 显示格式化串、回车被 `inferCell` 当**字符串**写回(数值+格式全变文本)。而公式栏走的是正确的 [`getCellEditString`](./src/core/viewer/controller.ts)(可编辑串)+ 空提交保护,内联编辑器从没采用。修:① `CellSnapshot` 加 **`editText`**(可编辑串:公式→`=…`、数值→原始数字串、布尔→TRUE/FALSE、其余→显示文本),`buildCellSnapshot` 计算;② 默认编辑器改用 `initialText ?? snapshot.editText ?? snapshot.text` 播种(`?? text` 兜底兼容);③ `getCellEditString` 改**复用** `snapshot.editText`(公式栏/内联编辑器同源,规则不再两处维护);④ `commitEdit` 加**空提交保护**(裸值 == 原 editText 则不入命令栈,免污染 undo,对齐 `commitActiveCellValue`)。现双击公式格显示 `=B3*C3`、双击货币格显示 `5999`,回车不改则公式/数值/格式都在。
+
+### 测试 / 文档
+
+- 单测 +59(`ribbon-types` 25 / `toolbar-builtins` 6 / `ribbon-persist` 8 / `page-setup` 6 含背景命令+zip 回注 / `fill-upgrade` 14 公式偏移+序列);**深化再 +19**(`toolbar-builtins` 画廊/粘贴/下划线/图片 +5 / `xlsx-writer` 双下划线往返 +1 / `flash-fill` 10 / `page-setup` 背景重排映射 +1 / `ribbon-types` 默认 Ribbon+isRibbonMode +2),共 **522** →(内嵌图/编辑写入层修复 +8;页面选项卡批 A `toolbar-builtins` WPS 页面下拉 +2;批 B `pagesetup` 打印选项 parse +1 / `xlsx-writer` printOptions 往返 +1;冻结 `freeze-header` 智能识别 +5)**539 全过**(+ `size-estimate` 4 / `image-dpi` 7);e2e:[`ribbon.e2e.ts`](./e2e/ribbon.e2e.ts) 含 Ctrl+E 快速填充 / 默认即 Ribbon / 常规 tab 切编辑模式同步 / 粘贴 tab 配置 / 标题栏文件信息 / **WPS 浮动图全套**(插入·右键菜单·resize·压缩提示·旋转·裁剪·冻结拖出·冻结拖入不裁·**内嵌图格双击不进编辑**·**公式/数值格双击播种可编辑串**)·**页面选项卡 WPS 独立下拉**(方向/纸张/页边距/缩放直接生效)·**打印网格线/行号列标切换**·**打印预览浮层(只读可用)**·**冻结 WPS 6 项动态标签 + 悬停高亮预览**,[`image-lightbox.e2e.ts`](./e2e/image-lightbox.e2e.ts) 加**双击图全屏(只读+可编辑两模式)**,全套 **220 e2e 全绿**。三壳 typecheck + build 全绿;**10 个浮动图 `ViewerApi` 方法三壳(Vue3/React/Vue2)绑定齐**。README / EXTENDING 同步。
+
 ## [1.15.2] - 2026-06-25
 
 > 修筛选后复制仍复制整表 —— 对齐 Excel「只复制可见单元格」。纯增量,未筛选时行为字节级不变、零回归。

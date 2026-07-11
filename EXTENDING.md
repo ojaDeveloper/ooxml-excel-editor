@@ -38,6 +38,8 @@
 ### 命令式 API(模板 ref)
 `load(src)` / `getWorkbook()` / `getActiveSheet()` / `setActiveSheet(i)` / `getSelection()` / `setSelection(range)` / `scrollToCell(row,col,{select?})` / `rectOf(row,col)` / `rectOfRange(range)` / `redraw()`,以及下面的导出方法;**编辑命令式 API**(`editCell`/`setStyle`/`createPivotTable`/`openPivotTableDialog`/`createPivotTableFromSelection`/`getConditionalRules`/`addConditionalRule`/`openConditionalFormatDialog`/`setSelectionNumberFormat`/`openNumberFormatDialog`/`getCellComment`/`setCellComment`/`openCommentEditor`/`replaceCurrent`/`replaceAll`/`insertRows`/`undo`/`exportXlsx`…)见 [编辑](#编辑可选默认只读)。
 
+> **编辑写入层语义(二开须知)**:① 自定义编辑器拿到的 `CellEditorContext.snapshot` 除 `text`(格式化显示文本)外还有 **`editText`**(可编辑串:公式→`=…`、数值→原始数字串、布尔→`TRUE/FALSE`、其余→显示文本)—— 默认编辑器用 `initialText ?? snapshot.editText ?? snapshot.text` 播种,自定义编辑器**优先用 `editText`** 才不会把公式/格式化数值当字面值写回。② `getCellEditString()` 与内联编辑器**同源**复用 `snapshot.editText`。③ **单元格内嵌图(`cell.dispImgId`)格 `beginEdit` 直接返 false**(当图片对象,不进文本编辑);`inferCell` 写入 `=DISPIMG(...)` 公式会自动派生 `dispImgId`([`model/dispimg.ts`](./src/core/model/dispimg.ts) `dispImgIdOf`,与 parser 同源),任何写入路径都不丢内嵌图。
+
 ```ts
 // 需组件开启 :pivot-table="true"(默认关闭)+ :editable="true"
 viewer.value?.createPivotTable({
@@ -197,11 +199,40 @@ viewer.closeContextMenu()
 <ExcelViewer :toolbar="['find','filter','separator','zoom','export']" /> <!-- 控制项/顺序/分隔 -->
 <ExcelViewer :toolbar="false" />                                      <!-- 隐藏整条 -->
 ```
-- **内置 id**:`find`(查找)、`filter`(切换自动筛选 —— 文件没设也能点出下拉)、`sort`(按活动单元格所在列升序/降序;未开启自动筛选时会先按选区/已用区建立范围)、`clear-filter`(清除筛选,无筛选时禁用)、`copy`(复制选区)、`pivot-table`(透视表入口:选中带表头数据区后选择生成位置,可输出到现有工作表单元格或新建工作表;创建后打开 WPS 风格右侧字段面板,需 `pivotTable` + `editable`,功能未开启时不渲染)、`conditional-format`(条件格式管理入口:列出当前表规则可删/可编辑 + 新建全 6 类规则,需 `conditionalFormat` + `editable`,功能未开启时不渲染)、`number-format`(数字格式编辑入口:分类 + 预览 + 自定义格式代码,需 `editable`)、`format-painter`(格式刷:采样源格样式刷到目标,需 `editable`)、`wrap-text`(自动换行 toggle,WPS 风格,需 `editable`)、`image-tools`(图片工具 ▾:选区/整表/整列 浮动 ⇄ 嵌入互转,需 `editable`)、`template`(模板 ▾:仅 JSON / 模型数据源下生效;导入 .xlsx 当样式捐赠者;xlsx 数据源下禁用)、`freeze`(冻结/取消)、`zoom`(缩放下拉)、`export`(导出/打印下拉)、`'separator'`/`'|'`(分隔线)。
+- **内置 id**:`find`(查找)、`filter`(切换自动筛选 —— 文件没设也能点出下拉)、`sort`(按活动单元格所在列升序/降序;未开启自动筛选时会先按选区/已用区建立范围)、`clear-filter`(清除筛选,无筛选时禁用)、`copy`(复制选区)、`pivot-table`(透视表入口:选中带表头数据区后选择生成位置,可输出到现有工作表单元格或新建工作表;创建后打开 WPS 风格右侧字段面板,需 `pivotTable` + `editable`,功能未开启时不渲染)、`conditional-format`(条件格式管理入口:列出当前表规则可删/可编辑 + 新建全 6 类规则,需 `conditionalFormat` + `editable`,功能未开启时不渲染)、`number-format`(数字格式编辑入口:分类 + 预览 + 自定义格式代码,需 `editable`)、`format-painter`(格式刷:采样源格样式刷到目标,需 `editable`)、`wrap-text`(自动换行 toggle,WPS 风格,需 `editable`)、`image`(WPS 图片 ▾:浮动式/嵌入到单元格 + 本地图片/批量插图,需 `editable`)、`image-tools`(图片工具 ▾:选区/整表/整列 浮动 ⇄ 嵌入互转,需 `editable`)、`template`(模板 ▾:仅 JSON / 模型数据源下生效;导入 .xlsx 当样式捐赠者;xlsx 数据源下禁用)、`freeze`(**WPS 冻结 ▾ 1:1**:6 项动态标签 冻结至第N行X列/只冻行/只冻列/冻结表头[智能识别]/首行/首列 + 取消;`freezePanes` 模式 `active`/`activeRow`/`activeCol`/`header`/`firstRow`/`firstCol`/`none`;**悬停高亮将冻结区域**——菜单项 `onHover`/`onHoverEnd` → controller `previewFreezeMode`/`clearFreezePreview` → renderer `setFreezePreview` 画灰底+加重分割线)、`zoom`(缩放下拉)、`export`(导出/打印下拉)、`'separator'`/`'|'`(分隔线)。
 - **富项类型**(`ToolbarItem`):`type:'separator'` 分隔线;`items: ToolbarItem[]` 变下拉子菜单;`disabled?(viewer)` 禁用态;`iconSvg`(内联 SVG,优先于 `icon` emoji)/ `icon` / `label` / `title` / `onClick(viewer)` / `active?(viewer)`。
 - **响应式溢出**:宽度不足时,放不下的项自动折叠进「⋯ 更多」下拉。
 - **插件贡献**:`ExcelPlugin.toolbar: ToolbarItem[]`,插件加载即追加(opt-in)。
 - 内置图标用极简线性 **SVG**(跨平台一致);`filter` 按钮让筛选**看得见**,不必依赖文件自带 autofilter。
+
+### WPS 式分组 Ribbon(工具板块)+ 统一设置面板(1.16.0)
+
+**★ 1.16.0 起默认即 Ribbon**:既不传 `ribbon` 也不传 `:toolbar` 数组时,默认渲染内置 `DEFAULT_RIBBON`(WPS 式 7 选项卡)+ 右侧齿轮设置面板。传自定义 `ribbon` 覆盖布局(下例)。**想要上面那条旧扁平工具栏 → 显式传 `:toolbar` 数组**(如 `:toolbar="['find','filter','sort']"`);`:ribbon="false"` 完全不渲染工具栏。判定当前模式用中性 `isRibbonMode(ribbon, toolbar)`(`resolveRibbon` 输出也带 `ribbonMode`),齿轮 + 持久化据此(含默认 Ribbon)。
+
+```vue
+<ExcelViewer :src="file" :editable="true" :ribbon="{
+  sections: [
+    { id:'home', name:'开始', editable:true, groups: [
+      { id:'clip', name:'剪贴板', tools:['paste','format-painter','copy','/','cut'] },
+      { id:'font', name:'字体',   tools:['font-name','font-size','font-grow','font-shrink','/','bold','italic','underline','strike','borders','fill-color','font-color','clear-format'] },
+      { id:'align', name:'对齐',  tools:['align-top','align-middle','align-bottom','indent-dec','indent-inc','wrap-text','/','align-left','align-center','align-right','merge-cells'] },
+      { id:'num',  name:'数字',   tools:['number-format','convert','/','currency','percent','comma','decimal-inc','decimal-dec'] },
+      { id:'style', name:'样式',  tools:['conditional-format','table-styles','cell-styles'] },
+      { id:'edit', name:'编辑',   tools:['fill','autosum','sort','filter','freeze','find'] },
+    ] },
+    { id:'insert', name:'插入', editable:true, groups:[{ id:'t', name:'表格', tools:['pivot-table'] }, { id:'i', name:'插图', tools:['image-tools'] }] },
+  ],
+  defaultSectionId: 'home',
+}" />
+```
+
+- **排版规则**:每个工具的大小由 `TOOL_CATALOG` 的 `size`(`large` 图标在上文字在下 / `small` 小图标)决定;组内 `tools` 里 **`'/'` = 换行**(small 按钮强制两行,WPS 风格)、**`'|'`/`'separator'` = 竖分隔**。板块也可只给扁平 `tools`(不分组,渲染成一个无名组)。
+- **中性类型 / 注册表**([`src/components/ribbon-types.ts`](src/components/ribbon-types.ts),无框架):`ToolSection`(`groups?: ToolGroup[]` 或 `tools?: string[]`;`editable:false`=锁定种子板块)、`ToolGroup`、`ToolMeta`(含 `size`)、`TOOL_CATALOG`(所有工具 id 元数据;新增工具在此登记 + 三壳 `builtinTool`/中性 `buildStyleTool` 实现行为)、`DEFAULT_RIBBON`(默认布局)、纯函数 `resolveRibbon`(输出 `ribbonMode`)/ `isRibbonMode` / `sectionGroups` / `segmentGroupItems`。
+- **工具集**(均需 `editable`):字体(`bold`/`italic`/`underline`/`strike`/`font-name`/`font-size`/`font-grow`/`font-shrink`/`borders`/`fill-color`/`font-color`/`clear-format`)、对齐(`align-top/middle/bottom`/`align-left/center/right`/`valign`/`indent-inc/dec`/`wrap-text`/`merge-cells`)、数字(`number-format`/`currency`/`percent`/`comma`/`decimal-inc/dec`/`convert`)、剪贴板(`paste`/`cut`/`copy`/`format-painter`)、样式(`conditional-format`/`table-styles`/`cell-styles`)、单元格(`cells`)、编辑(`fill`/**`flash-fill` 快速填充 Ctrl+E**/`autosum`/`sort`/`filter`/`freeze`/`find`)、**页面(WPS 1:1:`print-preview` 打印预览(只读可用,分页浮层)/ `page-margins` 页边距▾ / `page-orientation` 纸张方向▾ / `paper-size` 纸张大小▾ / `print-scale` 打印缩放▾ / `print-titles` 打印标题 / `print-gridlines` 打印网格线 / `print-headings` 打印行号列标(切换,`.xlsx` 往返 `<printOptions>`)/ `print-area` 打印区域▾ / `page-breaks` 分页符▾ / `background` 背景图片 / `page-setup` 合并对话框;方向/纸张/页边距/缩放/打印选项直接改 `pageSetup` 单次撤销)**、审阅(`comment`)。ViewerApi 新 `openPrintPreview(opts?)`。`ResolvedToolbarItem.showLabel` 让 small 按钮强制显示文字标签(打印网格线/行号列标用)。`paste`/`underline` 是**分栏按钮**(点=默认动作,▾=选择性粘贴 / 单双下划线);`cell-styles`(5 组 30+ 画廊)/`table-styles`(3 深浅×7 色画廊)是分组下拉。
+- **设置面板**:齿轮 → ① 工具板块管理(板块 CRUD + ↑↓;分组板块按组管理:建/改名/删组 + 组内勾选分配 + ↑↓);② 视图(缩放)。经 **`ribbonPersistKey`** 持久化(缺省内置 key;`null` 关闭;自定义字符串隔离多实例);"重置板块布局"清存储。
+- **新 `ViewerApi` / 控制器方法**(1.16.0,程序化可用):`getSelectionFontState`/`getSelectionAlignState`、`toggleSelectionFont('bold'|'italic'|'underline'|'strike')`、`setSelectionFontName/Size`、`adjustSelectionFontSize`、`setSelectionHAlign/VAlign`、`setSelectionBorders('all'|'none')`、`adjustSelectionIndent`、`adjustSelectionDecimals`、`setSelectionUnderline('none'|'single'|'double')`(双下划线)、`applySelectionStyle`、`applyTableStyle('<color>-<tone>')`(如 `blue-medium`;兼容旧 `green`/`blue`/`plain`)、`fillSelection('down'|'right'|'up'|'left', 'all'|'values'|'formats')`(公式自动改相对引用)/`fillSeries`/`openFillSeriesDialog`、**`flashFill()`**(快速填充 Ctrl+E;core 另出 `synthesizeFlashFill`/`applyFlashProgram`/`inferFlashFill` 供 headless 用)、`convertSelection`、`autoSumSelection`、`cutSelection`、`clearSelectionFormat`;**页面设置** `getPageSetup`/`setPageSetup`/`setPageBreaks`/`setPrintAreaFromSelection`/`togglePageBreakAt('row'|'col')`/`clearPageBreaks`/`openPageSetupDialog`(导出 .xlsx 往返回写);**背景/水印** `getBackground`/`setBackground`(导出 zip 注入 sheet `<picture>`)/`getWatermark`/`setWatermark`(仅屏幕)/`openBackgroundDialog`。
+- **WPS 浮动图 API**(1.16.0;`editable`,均入命令栈):`insertImageBlob(blob, 'float'|'cell', at?)`(初始尺寸 = 图片 DPI 物理尺寸[解析 PNG pHYs/JPEG JFIF via `parseImageDpi`]×96 + 最长边 600px 上限,见 `computeInsertSize`)、`openImagePicker(mode?, {multiple})`(弹文件框 + 超大图 >1MB 提示压缩[`compressImageBlob` canvas 降采样])、`get/setImageInsertMode('float'|'cell')`、`moveImage`/`resizeImage`/`resetImageSize`、`setImageRotation`/`rotateImage`(`ImageAnchor.rotation` 度)、`setImageCrop(i, {l,t,r,b}|undefined)`/`enterImageCrop`/`exitImageCrop`(`ImageAnchor.crop` srcRect 比例)。**交互全在框架无关 core**(选中态 + 8 控制点 + 旋转柄 + 裁剪模式,命中走 `localXY`+`metrics` DPR 安全,旋转时反旋转命中);三壳只转发鼠标/键盘事件,零改动获得。旋转/裁剪当前屏幕+模型,`.xlsx` 导出回写(`xfrm rot`/`srcRect`)列为后续。右键浮动图 → 图片菜单(嵌入/预览/旋转/裁剪/重置大小/删除)。
+- 三壳(Vue3 `RibbonBar.vue` / React `rxl-rb-*` / Vue2 `renderRibbonPanel`)1:1;设置面板 + 持久化 + `segmentGroupItems` 分段是中性 plain-DOM/TS,三壳共用一份;三 demo 共享 [`src/demo-shared/demo-ribbon.ts`](src/demo-shared/demo-ribbon.ts)。
 
 ### 分层 UI(slots)
 具名 slot:`header`(顶栏)/ `toolbar`(作用域 `{ items }`,替换整条操作栏)/ `statusbar` / `loading` / `error` / `empty`(缺省用内置)。

@@ -104,6 +104,41 @@ export function shiftFormulaRefs(formula: string, spec: ShiftSpec): string {
   return parts.join('')
 }
 
+/** 偏移单个引用的相对分量(填充用);越界返 null。 */
+function offsetOneRef(colAbs: string, col: string, rowAbs: string, row: string, dRow: number, dCol: number): string | null {
+  let ci = lettersToColIndex(col)
+  let ri = parseInt(row, 10) - 1
+  if (colAbs !== '$') ci += dCol
+  if (rowAbs !== '$') ri += dRow
+  if (ci < 0 || ri < 0) return null
+  return `${colAbs}${colIndexToLetters(ci)}${rowAbs}${ri + 1}`
+}
+
+/**
+ * 相对引用偏移(**填充/复制公式**用):公式里所有**相对**引用的行/列各 +dRow/+dCol,绝对 `$` 分量不动;
+ * 越界 → `#REF!`。前导 `=` / 字符串字面量 / 函数名 原样保留。跨表相对引用也偏移(同 Excel 填充)。
+ * 例:`=A1+$B$2` 向下填 1 格 → `=A2+$B$2`。
+ */
+export function offsetFormulaRefs(formula: string, dRow: number, dCol: number): string {
+  if (!dRow && !dCol) return formula
+  const parts = formula.split(/("(?:[^"]|"")*")/)
+  for (let i = 0; i < parts.length; i += 2) {
+    const seg = parts[i]
+    parts[i] = seg.replace(RANGE_RE, (m, sheet, ca1, c1, ra1, r1, ca2, c2, ra2, r2, offset: number) => {
+      const after = seg[offset + m.length]
+      if (!c2 && after === '(') return m // 函数名
+      const before = seg[offset - 1]
+      if (!sheet && before && /[A-Za-z0-9_$.]/.test(before)) return m // 被标识符粘连
+      const prefix = sheet ? sheet + '!' : ''
+      const o1 = offsetOneRef(ca1, c1, ra1, r1, dRow, dCol)
+      if (!c2) return o1 ? prefix + o1 : '#REF!'
+      const o2 = offsetOneRef(ca2, c2, ra2, r2, dRow, dCol)
+      return o1 && o2 ? prefix + o1 + ':' + o2 : prefix + '#REF!'
+    })
+  }
+  return parts.join('')
+}
+
 /**
  * 增删行列后,重写**全簿**所有公式格里指向 targetSheet 的引用(含跨表 `Sheet!A1`)。
  * 就地改 cell.formula;撤销由结构命令的整簿快照负责。

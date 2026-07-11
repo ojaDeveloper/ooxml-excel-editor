@@ -8,6 +8,8 @@
  * - raw:     原始存值(cell.raw);公式格里 = 缓存结果。
  * - computed:有效计算值(当前 = raw;E4 接公式引擎后,引擎结果也写回 raw,故仍 = raw)。
  * - text:    显示文本(cellDisplayText,与渲染所见一致)。
+ * - editText: 可编辑串(用户在编辑器/公式栏里改的字符串):公式 → '='+formula、数值 → 原始数字串、
+ *            布尔 → TRUE/FALSE、其余(日期/字符串/富文本)→ 显示文本。区别于 text(text 是格式化结果)。
  */
 import type { CellModel, CellStyle, SheetModel } from './types'
 import { cellKey } from './types'
@@ -22,6 +24,7 @@ export interface CellSnapshot {
   raw: CellValue
   computed: CellValue
   text: string
+  editText: string
 }
 
 /** 深克隆 CellModel(raw 的 Date / rich 数组都拷,避免前后快照共享引用) */
@@ -37,6 +40,16 @@ export function buildCellSnapshot(sheet: SheetModel, row: number, col: number, d
   const live = sheet.cells.get(cellKey(row, col))
   const style = getCellStyle(sheet, row, col)
   const raw = live && live.type !== 'empty' ? live.raw : null
+  const text = cellDisplayText(live, style, date1904)
+  // 可编辑串:公式 → '='+formula、数值 → 原始数字串(不带货币/千分位,免被当文本)、
+  // 布尔 → TRUE/FALSE、其余 → 显示文本。规则与 controller.getCellEditString 同源。
+  const editText = live?.formula
+    ? '=' + live.formula
+    : typeof raw === 'number'
+      ? String(raw)
+      : typeof raw === 'boolean'
+        ? raw ? 'TRUE' : 'FALSE'
+        : text
   return {
     row,
     col,
@@ -44,6 +57,7 @@ export function buildCellSnapshot(sheet: SheetModel, row: number, col: number, d
     style,
     raw,
     computed: raw, // 当前 = raw;E4 引擎结果也写回 raw,语义不变
-    text: cellDisplayText(live, style, date1904),
+    text,
+    editText,
   }
 }

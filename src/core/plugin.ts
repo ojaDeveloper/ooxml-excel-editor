@@ -13,7 +13,7 @@
  *   <ExcelViewer :plugins="[myPlugin]" />   // Vue
  *   <ExcelViewer plugins={[myPlugin]} />    // React —— 同一插件,两框架通用
  */
-import type { CellStyleFn, CellStyleOverride, ConditionalRule, ImageAnchor, MergeRange, PivotTableLayout, TransformModelFn, WorkbookModel } from './model/types'
+import type { CellStyleFn, CellStyleOverride, ConditionalRule, HAlign, ImageAnchor, MergeRange, PivotTableLayout, TransformModelFn, VAlign, WorkbookModel } from './model/types'
 import type { CellValue, ReadOptions, SheetToJSONOptions } from './model/data-access'
 import type { CellSnapshot } from './model/snapshot'
 import type { CellInspection } from './model/inspect'
@@ -159,6 +159,8 @@ export interface ViewerApi {
   downloadPdf(opts?: PdfExportOptions): Promise<void>
   /** 打开系统打印(可在对话框另存为 PDF) */
   print(opts?: PrintOptions): Promise<void>
+  /** 打开打印预览浮层(分页页图 + 打印按钮);只读也可用;无可导出表返 false */
+  openPrintPreview(opts?: PrintOptions): Promise<boolean>
   // ---- 数据导出(E8;一份数据层 → xlsx/json/csv) ----
   /** 整簿 → .xlsx Blob(从编辑后模型重建,所见即所得;需可选依赖 exceljs) */
   exportXlsx(opts?: XlsxExportOptions): Promise<Blob>
@@ -224,6 +226,91 @@ export interface ViewerApi {
   mergeCells(range: MergeRange): boolean
   /** 拆分区域内的合并(G1);editable 时入命令栈 */
   unmergeCells(range: MergeRange): boolean
+  // —— WPS 工具栏样式/编辑便利(1.16.0;均作用于当前选区,editable 时入命令栈)——
+  /** 活动格字体态回显(粗/斜/下划线 + 名/号)。 */
+  getSelectionFontState(): { bold: boolean; italic: boolean; underline: boolean; underlineStyle?: 'single' | 'double'; name?: string; size?: number }
+  /** 活动格对齐态回显(水平/垂直/缩进)。 */
+  getSelectionAlignState(): { hAlign?: HAlign; vAlign?: VAlign; indent?: number }
+  /** 切换选区字体粗体/斜体/下划线/删除线。 */
+  toggleSelectionFont(prop: 'bold' | 'italic' | 'underline' | 'strike'): boolean
+  /** 设选区下划线样式(none/single/double)。 */
+  setSelectionUnderline(style: 'none' | 'single' | 'double'): boolean
+  /** 设选区字体名 / 字号(pt)。 */
+  setSelectionFontName(name: string): boolean
+  setSelectionFontSize(size: number): boolean
+  /** 增/减选区字号(±delta,5~409)。 */
+  adjustSelectionFontSize(delta: number): boolean
+  /** 设选区水平/垂直对齐。 */
+  setSelectionHAlign(h: HAlign): boolean
+  setSelectionVAlign(v: VAlign): boolean
+  /** 给选区加/清框线(WPS 全项)。 */
+  setSelectionBorders(kind: 'all' | 'none' | 'outer' | 'top' | 'bottom' | 'left' | 'right', color?: string): boolean
+  /** 合并居中。 */
+  mergeCenterSelection(): boolean
+  /** 清除(all=全部 / content=内容 / formats=格式 / comments=批注)。 */
+  clearSelectionCells(mode: 'all' | 'content' | 'formats' | 'comments'): boolean
+  /** 冻结(active=活动格 / firstRow=首行 / firstCol=首列 / none=取消)。 */
+  freezePanes(mode: 'active' | 'activeRow' | 'activeCol' | 'header' | 'firstRow' | 'firstCol' | 'none'): boolean
+  /** 当前冻结态。 */
+  getFreezeState(): { frozenRows: number; frozenCols: number }
+  /** 多关键字排序(需 autoFilter)。 */
+  sortByKeys(keys: { col: number; dir: 'asc' | 'desc' }[]): boolean
+  /** 打开自定义排序对话框。 */
+  openSortDialog(): boolean
+  /** 隐藏/显示 选区所在行 / 列。 */
+  setSelectionRowsHidden(hidden: boolean): boolean
+  setSelectionColsHidden(hidden: boolean): boolean
+  /** 最适合 选区行高 / 列宽。 */
+  autoFitSelection(axis: 'row' | 'col'): boolean
+  /** 增/减选区缩进(下限 0)。 */
+  adjustSelectionIndent(delta: number): boolean
+  /** 增/减选区数字格式的小数位。 */
+  adjustSelectionDecimals(delta: number): boolean
+  /** 给选区套任意样式覆盖(单元格样式预设等)。 */
+  applySelectionStyle(patch: CellStyleOverride): boolean
+  /** 套用表格样式(表头强调 + 隔行底纹 + 边框),单次撤销。preset=`<颜色>-<深浅>`(如 `blue-medium`;颜色 green/blue/orange/red/purple/teal/gray,深浅 light/medium/dark);兼容旧值 `green`/`blue`/`plain`。 */
+  applyTableStyle(preset?: string): boolean
+  /** 填充(向下/右/上/左;源是公式则改相对引用;mode=值+格式/仅值/仅格式),单次撤销。 */
+  fillSelection(dir: 'down' | 'right' | 'up' | 'left', mode?: 'all' | 'values' | 'formats'): boolean
+  /** 序列填充(等差/等比/日期),方向按选区形状,单次撤销。 */
+  fillSeries(spec: import('./edit/autofill').SeriesSpec): boolean
+  /** 打开序列对话框;需 editable。 */
+  openFillSeriesDialog(): boolean
+  /** 快速填充(Flash Fill,Ctrl+E):从目标列样例推断左侧源列变换填其余空行,单次撤销。 */
+  flashFill(): boolean
+  /** 文本↔数值转换(text→数值批量转;数值→文本设文本格式)。 */
+  convertSelection(mode: 'text-to-number' | 'number-to-text'): boolean
+  /** 求和/统计:把 =FN(选区) 写到选区下方/右侧格(fn=sum/average/count/max/min)。 */
+  autoSumSelection(fn?: 'sum' | 'average' | 'count' | 'max' | 'min'): boolean
+  /** 剪切(复制 + 清内容)。 */
+  cutSelection(): Promise<boolean>
+  /** 清除选区格式(不删值)。 */
+  clearSelectionFormat(): boolean
+  // —— 页面设置(1.16.0 页面选项卡)——
+  /** 读当前表页面设置。 */
+  getPageSetup(): import('./model/types').PageSetupModel
+  /** 改页面设置(整体替换,单次撤销);需 editable。导出 .xlsx 往返回写。 */
+  setPageSetup(ps: import('./model/types').PageSetupModel): boolean
+  /** 改分页符(整体替换);需 editable。 */
+  setPageBreaks(rows: number[], cols: number[]): boolean
+  /** 把当前选区设为打印区域;需 editable。 */
+  setPrintAreaFromSelection(): boolean
+  /** 在活动行/列切换分页符(有则删,无则加);需 editable。 */
+  togglePageBreakAt(kind: 'row' | 'col'): boolean
+  /** 清所有分页符;需 editable。 */
+  clearPageBreaks(): boolean
+  /** 打开页面设置对话框;需 editable。 */
+  openPageSetupDialog(): boolean
+  // —— 背景 / 水印(1.16.0)——
+  /** 读当前表背景图 / 水印。 */
+  getBackground(): import('./model/types').SheetBackground | undefined
+  getWatermark(): import('./model/types').WatermarkModel | undefined
+  /** 设/清工作表背景图(undefined=清);需 editable。导出 .xlsx 往返。 */
+  setBackground(bg: import('./model/types').SheetBackground | undefined): boolean
+  /** 设/清文字水印(undefined=清);需 editable。仅屏幕显示,不导出。 */
+  setWatermark(wm: import('./model/types').WatermarkModel | undefined): boolean
+  /** 打开背景/水印对话框;需 editable。 */
+  openBackgroundDialog(): boolean
   /** 把 TSV 文本粘到选区左上角(G2;类型自动推断、跳过只读、入命令栈);at 缺省用活动格 */
   pasteText(text: string, at?: { row: number; col: number }): boolean
   /** 解析 Excel/WPS 复制的剪贴板 HTML → 富粘贴(值+字体/颜色/填充/边框/对齐+合并+data-uri图),整体单次撤销。
@@ -237,6 +324,13 @@ export interface ViewerApi {
   openPasteConfigDialog(): boolean
   /** 把一张图片 blob 落到活动格(转内嵌图);剪贴板单图 / 拖文件进网格用 */
   pasteImageBlob(blob: Blob, at?: { row: number; col: number }): Promise<boolean>
+  /** 图片插入模式(WPS 图片下拉顶部单选:'float' 浮动式 / 'cell' 嵌入到单元格)。 */
+  getImageInsertMode(): 'float' | 'cell'
+  setImageInsertMode(mode: 'float' | 'cell'): void
+  /** 插入一张图片 blob(mode='cell' 嵌入到单元格 / 'float' 浮动图),锚在活动格 / at。需 editable,单次撤销。 */
+  insertImageBlob(blob: Blob, mode?: 'float' | 'cell', at?: { row: number; col: number }): Promise<boolean>
+  /** WPS「图片 → 本地图片 / 批量插图」:弹文件选择器按 mode 插入(multiple 批量)。需 editable + 浏览器环境。 */
+  openImagePicker(mode?: 'float' | 'cell', opts?: { multiple?: boolean }): boolean
   /** 读当前表全部图片锚点(克隆;E6) */
   getImages(): ImageAnchor[]
   /** 加一张图(无 src 但有 bytes+mime 时自动生成 blob url);返回插入索引 */
@@ -247,6 +341,17 @@ export interface ViewerApi {
   moveImage(index: number, dxPx: number, dyPx: number): boolean
   /** 缩放图片(目标屏幕像素宽高);editable 时入命令栈 + 发 image-change */
   resizeImage(index: number, widthPx: number, heightPx: number): boolean
+  /** 浮动图恢复初始物理尺寸(像素÷DPI×96 + 上限);editable */
+  resetImageSize(index: number): Promise<boolean>
+  /** 设浮动图旋转角(顺时针度,归一 0~359);editable 入命令栈 */
+  setImageRotation(index: number, deg: number): boolean
+  /** 浮动图增量旋转(+90 右 / -90 左);editable */
+  rotateImage(index: number, deltaDeg: number): boolean
+  /** 设浮动图裁剪(各边 0~1 比例;undefined=清);editable 入命令栈 */
+  setImageCrop(index: number, crop: { l: number; t: number; r: number; b: number } | undefined): boolean
+  /** 进入/退出浮动图裁剪模式(拖控制点=裁剪);editable */
+  enterImageCrop(index: number): boolean
+  exitImageCrop(): void
   /** 活动格在公式栏里的可编辑字符串(公式→`=...`;数值→原始数字串;布尔→TRUE/FALSE;其余→显示文本) */
   getCellEditString(): string
   /** 活动格此刻是否可经公式栏/命令式编辑(editable 开 + 该格非只读) */

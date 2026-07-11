@@ -29,7 +29,10 @@ interface ChartInstance {
   lastH: number
 }
 interface ImageEl {
-  el: HTMLImageElement
+  /** 外层容器(overflow:hidden = ext 框;定位/旋转施于此,裁剪时裁掉溢出的 img) */
+  el: HTMLElement
+  /** 里层真正的 <img>(裁剪时放大 + 偏移,让可见区填满容器) */
+  img: HTMLImageElement
   anchorIdx: number
   quad: Quad
 }
@@ -55,6 +58,10 @@ const CHART_BOX_CSS =
 const PLACEHOLDER_CSS =
   'display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#6b7785;border-style:dashed;box-sizing:border-box;padding:8px;overflow:hidden;'
 
+/** 浮动图选中态的 8 个控制点方向(nw 起顺时针);控制器命中/缩放共用此顺序。 */
+export const IMAGE_HANDLE_DIRS = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const
+export type ImageHandleDir = (typeof IMAGE_HANDLE_DIRS)[number]
+
 export class OverlayManager {
   private chartInstances: ChartInstance[] = []
   private imageEls: ImageEl[] = []
@@ -63,8 +70,16 @@ export class OverlayManager {
   private pivotButtonEls: PivotButtonEl[] = []
   /** 防止异步加载 echarts 期间已切表/重建: build 自增,await 后 token 变了就放弃 */
   private buildToken = 0
+  /** 当前选中的浮动图 index(-1 无);画选框 + 8 控制点 + 旋转柄(整组随图旋转)。 */
+  private selectedImageIdx = -1
+  private selWrap: HTMLElement | null = null // 旋转容器 = 选框(rotate 施于此,box+控制点整体转)
+  private selHandles: { el: HTMLElement; dir: ImageHandleDir }[] = []
+  private selRotateHandle: HTMLElement | null = null
 
   constructor(private quads: OverlayQuads) {}
+
+  /** 设选中浮动图(-1 清);实际画/隐藏在下一次 position() 里做。 */
+  setSelectedImage(idx: number): void { this.selectedImageIdx = idx }
 
   private container(q: Quad): HTMLElement {
     return this.quads[q]
@@ -73,8 +88,16 @@ export class OverlayManager {
   /** 锚点落在哪个象限(冻结行/列内的钉住,其余随滚动) */
   private quadrantOf(anchor: ImageAnchor, renderer: CanvasRenderer): Quad {
     const fz = renderer.freezeGeometry
-    const top = anchor.from.row < fz.frozenRows
-    const left = anchor.from.col < fz.frozenCols
+    if (!fz.frozenRows && !fz.frozenCols) return 'main' // 无冻结:全落 main
+    // 按图片**左上角实际落点**判定所在象限,而非 from.row/col ——
+    // 拖拽后 setImageRect 把锚点收敛成 A1+大偏移(from 恒为 row0/col0),
+    // 用 from.row/col 会把拖到正文区的浮动图误判进极小的冻结角象限、被 overflow 裁死。
+    const rect = anchorRect(renderer.metrics, anchor)
+    // 只有**整幅图**都落在冻结带内才钉到冻结象限;跨越冻结分割线的浮动图归 main。
+    // 否则冻结象限极小的 overflow:hidden 会把跨界图裁成左上角一小块(拖进冻结区只剩左上角的根因)。
+    // 归 main 后由 main 象限在分割线处自然裁剪(等同 Excel/WPS 滚动到冻结线的行为),图整体可见。
+    const top = fz.frozenRows > 0 && rect.top + rect.height <= fz.frozenHeight + 0.5
+    const left = fz.frozenCols > 0 && rect.left + rect.width <= fz.frozenWidth + 0.5
     if (top && left) return 'corner'
     if (top) return 'frow'
     if (left) return 'fcol'
@@ -95,6 +118,9 @@ export class OverlayManager {
     this.pivotButtonEls = []
     for (const im of this.imageEls) im.el.remove()
     this.imageEls = []
+    this.selWrap?.remove(); this.selWrap = null // 含 8 控制点 + 旋转柄(子元素随之移除)
+    this.selHandles = []
+    this.selRotateHandle = null
   }
 
   /** 重建该表全部叠加层(先销毁再挂载),末尾定位一次 */
@@ -103,16 +129,18 @@ export class OverlayManager {
     const token = ++this.buildToken
 
     for (let i = 0; i < sheet.images.length; i++) {
-      const img = sheet.images[i]
-      const quad = this.quadrantOf(img, renderer)
-      const el = document.createElement('img')
-      el.src = img.src
-      el.draggable = false
-      el.style.position = 'absolute'
-      el.style.objectFit = 'fill'
-      el.style.pointerEvents = 'none' // 穿透到 canvas:点击/拖拽由控制器在 onMouseUp 经 imageHitAt 命中处理
-      this.container(quad).appendChild(el)
-      this.imageEls.push({ el, anchorIdx: i, quad })
+      const anchor = sheet.images[i]
+      const quad = this.quadrantOf(anchor, renderer)
+      const wrap = document.createElement('div')
+      wrap.className = 'ov-img-wrap'
+      wrap.style.cssText = 'position:absolute;overflow:hidden;transform-origin:center;pointer-events:none' // 穿透:命中/拖拽走控制器几何(DPR 安全)
+      const img = document.createElement('img')
+      img.src = anchor.src
+      img.draggable = false
+      img.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;object-fit:fill;pointer-events:none'
+      wrap.appendChild(img)
+      this.container(quad).appendChild(wrap)
+      this.imageEls.push({ el: wrap, img, anchorIdx: i, quad })
     }
 
     // 形状 / 文本框
@@ -227,8 +255,29 @@ export class OverlayManager {
     for (const im of this.imageEls) {
       const anchor = sheet.images[im.anchorIdx]
       if (!anchor) continue // 图片在 build 与 position 之间被移除(如转内嵌图)→ 跳过,待重建
-      placeInQuad(im.el, anchorRect(renderer.metrics, anchor), im.quad, fw, fh, view)
+      // 拖拽只走 position()(不 rebuild),故此处按当前落点**重判象限**:图从冻结区拖进正文(或反之)时
+      // 把 <img> 迁到新象限容器,否则会被原象限的 overflow:hidden 裁死、"拖不出去"。
+      const q = this.quadrantOf(anchor, renderer)
+      if (q !== im.quad) { this.container(q).appendChild(im.el); im.quad = q }
+      placeInQuad(im.el, anchorRect(renderer.metrics, anchor), q, fw, fh, view)
+      im.el.style.transform = anchor.rotation ? `rotate(${anchor.rotation}deg)` : '' // 旋转(围绕中心)
+      // 裁剪:里层 <img> 放大到 1/(1-l-r) 宽、1/(1-t-b) 高并左上偏移,让可见区填满容器(容器 overflow:hidden 裁掉)
+      const cr = anchor.crop
+      if (cr && (cr.l || cr.t || cr.r || cr.b)) {
+        const vw = Math.max(0.01, 1 - cr.l - cr.r)
+        const vh = Math.max(0.01, 1 - cr.t - cr.b)
+        im.img.style.width = `${100 / vw}%`
+        im.img.style.height = `${100 / vh}%`
+        im.img.style.left = `${(-cr.l / vw) * 100}%`
+        im.img.style.top = `${(-cr.t / vh) * 100}%`
+      } else {
+        im.img.style.width = '100%'
+        im.img.style.height = '100%'
+        im.img.style.left = '0'
+        im.img.style.top = '0'
+      }
     }
+    this.positionSelection(sheet, renderer, fw, fh, view)
     const shapeFont = Math.round(11 * (96 / 72) * renderer.metrics.zoom)
     for (const sh of this.shapeEls) {
       sh.el.style.fontSize = shapeFont + 'px'
@@ -253,6 +302,64 @@ export class OverlayManager {
       const rect = cellRect(renderer, btn.row, btn.col)
       placeInQuad(p.el, rect, p.quad, fw, fh, view)
     }
+  }
+
+  /** 选中浮动图的选框 + 8 控制点 + 旋转柄定位(整组放旋转容器里,随图旋转;坐标全 CSS 像素,DPR 无关)。 */
+  private positionSelection(sheet: SheetModel, renderer: CanvasRenderer, fw: number, fh: number, view: ViewState): void {
+    const anchor = this.selectedImageIdx >= 0 ? sheet.images[this.selectedImageIdx] : null
+    if (!anchor) { this.hideSelection(); return }
+    this.ensureSelEls()
+    const quad = this.quadrantOf(anchor, renderer)
+    const container = this.container(quad)
+    const rect = anchorRect(renderer.metrics, anchor)
+    const x = quad === 'main' || quad === 'frow' ? rect.left - fw - view.scrollX : rect.left
+    const y = quad === 'main' || quad === 'fcol' ? rect.top - fh - view.scrollY : rect.top
+    const w = rect.width
+    const h = rect.height
+    const wrap = this.selWrap!
+    if (wrap.parentElement !== container) container.appendChild(wrap)
+    wrap.style.left = `${x}px`
+    wrap.style.top = `${y}px`
+    wrap.style.width = `${w}px`
+    wrap.style.height = `${h}px`
+    wrap.style.transform = anchor.rotation ? `rotate(${anchor.rotation}deg)` : ''
+    wrap.style.display = ''
+    // 8 控制点在 wrap 本地坐标(control 点居中在边/角 → -5);随 wrap 旋转
+    const pts: Record<ImageHandleDir, [number, number]> = {
+      nw: [0, 0], n: [w / 2, 0], ne: [w, 0], e: [w, h / 2],
+      se: [w, h], s: [w / 2, h], sw: [0, h], w: [0, h / 2],
+    }
+    for (const { el, dir } of this.selHandles) {
+      const [hx, hy] = pts[dir]
+      el.style.left = `${hx - 5}px`
+      el.style.top = `${hy - 5}px`
+    }
+    // 旋转柄:顶边中点上方 26px
+    this.selRotateHandle!.style.left = `${w / 2 - 6}px`
+    this.selRotateHandle!.style.top = '-26px'
+  }
+  private ensureSelEls(): void {
+    if (this.selWrap) return
+    const wrap = document.createElement('div')
+    wrap.className = 'ov-img-selbox'
+    wrap.style.cssText = 'position:absolute;box-sizing:border-box;border:1.5px solid #217346;pointer-events:none;transform-origin:center;z-index:2;'
+    this.selWrap = wrap
+    for (const dir of IMAGE_HANDLE_DIRS) {
+      const el = document.createElement('div')
+      el.className = 'ov-img-handle ov-img-handle-' + dir
+      // pointer-events:none —— 命中由控制器按几何算(走 localXY+metrics,DPR 安全),不靠 DOM 事件
+      el.style.cssText = 'position:absolute;width:8px;height:8px;background:#fff;border:1.5px solid #217346;border-radius:1px;pointer-events:none;'
+      wrap.appendChild(el)
+      this.selHandles.push({ el, dir })
+    }
+    const rot = document.createElement('div')
+    rot.className = 'ov-img-rotate'
+    rot.style.cssText = 'position:absolute;width:11px;height:11px;background:#fff;border:1.5px solid #217346;border-radius:50%;pointer-events:none;'
+    wrap.appendChild(rot)
+    this.selRotateHandle = rot
+  }
+  private hideSelection(): void {
+    if (this.selWrap) this.selWrap.style.display = 'none'
   }
 }
 

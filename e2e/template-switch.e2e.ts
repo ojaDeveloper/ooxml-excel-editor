@@ -13,6 +13,7 @@ async function loadJsonSample(page: Page) {
   await page.goto('/')
   await page.getByRole('button', { name: 'JSON 示例' }).click()
   await page.waitForFunction(() => (window as any).__excelViewer?.getWorkbook?.() != null, undefined, { timeout: 20_000 })
+  await page.getByRole('checkbox', { name: 'Ribbon' }).uncheck().catch(() => {}) // demo 默认开 Ribbon;本组测扁平工具栏 → 切回扁平
 }
 
 test.describe('JSON 数据源 / 模板样式 overlay(P3 重设计)', () => {
@@ -111,6 +112,7 @@ test.describe('JSON 数据源 / 模板样式 overlay(P3 重设计)', () => {
     await page.goto('/')
     await page.getByRole('button', { name: '加载示例' }).click()
     await page.waitForFunction(() => (window as any).__excelViewer?.getWorkbook?.() != null, undefined, { timeout: 20_000 })
+    await page.getByRole('checkbox', { name: 'Ribbon' }).uncheck().catch(() => {}) // demo 默认开 Ribbon;本用例测扁平工具栏「模板 ▾」→ 切回扁平
 
     // 模板按钮存在但 disabled (xlsx 数据源不支持套模板) —— .dd 包裹的才是可见行,measure 行不算
     const tplBtn = page.locator('.action-toolbar .dd .tool', { hasText: '模板' })

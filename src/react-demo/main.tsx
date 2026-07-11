@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ExcelViewer, type ExcelViewerHandle } from '@/react'
+import { DEMO_RIBBON } from '@/demo-shared/demo-ribbon'
 import { definePlugin } from '@/core/plugin'
 import type { ExcelSource } from '@/core/loader'
 import { demoSelectEditor } from '@/demo-shared/demo-editor'
@@ -85,6 +86,7 @@ function Demo() {
     if (f) { setJsonItems(null); setSrc(f); setFileName(f.name) }
   }
   const [editMode, setEditMode] = useState(false) // E0: 编辑模式闸门
+  const [ribbonMode, setRibbonMode] = useState(true) // WPS 式 Ribbon 演示开关(默认开,与库默认一致)
   const [fit, setFit] = useState<'fill' | 'contain' | 'cover'>('contain') // WPS 内嵌图贴合方式(默认 contain 同 WPS)
   const [highlightReadOnly, setHighlightReadOnly] = useState(false)
   const [editableTargetsApplied, setEditableTargetsApplied] = useState<Array<{ row: number } | { col: number } | { row: number; col: number }> | undefined>(undefined)
@@ -221,7 +223,6 @@ function Demo() {
         { id: 'cell-to-float', kind: 'btn', label: '格→图', title: '内嵌图→浮动图', onClick: () => { const s = ref.current?.getSelection(); if (s) ref.current?.convertCellImageToFloat(s.top, s.left) } },
         { id: 'ins-row', kind: 'btn', label: '＋行', title: '选区上方插入行', onClick: () => { const s = ref.current?.getSelection(); if (s) ref.current?.insertRows(s.top, 1) } },
         { id: 'del-row', kind: 'btn', label: '－行', title: '删除选区行', onClick: () => { const s = ref.current?.getSelection(); if (s) ref.current?.deleteRows(s.top, s.bottom - s.top + 1) } },
-        { id: 'paste-config', kind: 'btn', label: '⚙ 粘贴配置', title: '配置 Ctrl+V/右键粘贴行为(覆盖/合并/仅值、目标合并清除、列宽…)', onClick: () => ref.current?.openPasteConfigDialog() },
       )
     }
     items.push(
@@ -326,6 +327,11 @@ function Demo() {
               <input type="checkbox" checked={editMode} onChange={(e) => setEditMode(e.target.checked)} /> 编辑模式
             </label>
           )}
+          {(src || jsonItems) && (
+            <label className="ribbon-toggle" title="WPS 式选项卡 Ribbon(工具板块)">
+              <input type="checkbox" checked={ribbonMode} onChange={(e) => setRibbonMode(e.target.checked)} /> Ribbon
+            </label>
+          )}
         </div>
         <div className="grow" />
         {/* 隐藏测量行 */}
@@ -354,15 +360,18 @@ function Demo() {
           fileName={fileName}
           plugins={plugins}
           editable={editMode}
+          onEditableChange={setEditMode}
           pivotTable={true}
           conditionalFormat={true}
           cellImageFit={fit}
+          onCellImageFitChange={setFit}
           recalc={editMode}
           readOnlyRanges={readOnlyRanges}
           editableTargets={editableTargetsApplied}
           readOnlyCellStyle={highlightReadOnly}
           editor={demoSelectEditor}
           toolbar={['find', 'filter', 'sort', 'clear-filter', 'separator', 'copy', 'format-painter', 'pivot-table', 'conditional-format', 'number-format', 'wrap-text', 'image-tools', 'freeze', 'separator', 'template', 'separator', 'zoom', 'export']}
+          ribbon={ribbonMode ? DEMO_RIBBON : undefined}
           onSelectionChange={() => bumpSel()}
           onCellChange={(p) => {
             bumpSel() // 颜色回显随内容/样式变更刷新

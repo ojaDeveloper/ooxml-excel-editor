@@ -34,7 +34,9 @@ export const defaultCellEditor: CellEditorFactory = (ctx: CellEditorContext) => 
 
   const ta = document.createElement('textarea')
   ta.className = 'ooxml-cell-editor'
-  ta.value = ctx.initialText ?? ctx.snapshot.text
+  // 播种用"可编辑串"(公式显示 =…、数值显示原始数字),而非格式化显示文本 —— 否则双击回车会把
+  // 公式覆盖成字面结果、把 ¥5,999.00 写成字符串。?? text 兜底兼容未提供 editText 的旧调用。
+  ta.value = ctx.initialText ?? ctx.snapshot.editText ?? ctx.snapshot.text
   ta.rows = 1
   // resize:none — 用户不能手拖大小, 由 host 控制
   // overflow:auto — 撑到上限后内部滚 (不再向下溢出)

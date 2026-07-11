@@ -75,7 +75,8 @@
   vertical-align: middle;
 }
 
-.app-bar .edit-toggle {
+.app-bar .edit-toggle,
+.app-bar .ribbon-toggle {
   display: inline-flex;
   align-items: center;
   gap: 5px;

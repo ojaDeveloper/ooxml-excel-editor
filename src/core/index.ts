@@ -27,6 +27,7 @@ export {
   getWorkbookJSON,
 } from './model/data-access'
 export type { CellValue, ReadOptions, SheetToJSONOptions } from './model/data-access'
+export { estimateWorkbookBytes, formatBytes, readHeapUsed } from './model/size-estimate'
 export { cellKey, makeDefaultStyle } from './model/types'
 export type {
   WorkbookModel,
@@ -75,6 +76,8 @@ export { resolveEditable } from './edit/permissions'
 export type { EditConfig, EditPermission } from './edit/types'
 export type { PasteBehavior } from './edit/paste-behavior'
 export { DEFAULT_PASTE_BEHAVIOR, PASTE_PRESET_VALUES_ONLY, resolvePasteBehavior } from './edit/paste-behavior'
+export type { FlashPart, FlashProgram } from './edit/flash-fill'
+export { synthesizeFlashFill, applyFlashProgram, inferFlashFill } from './edit/flash-fill'
 export { EditController } from './edit/edit-controller'
 export type {
   EditControllerHost,

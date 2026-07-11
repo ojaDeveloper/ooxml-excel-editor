@@ -51,6 +51,10 @@ src/demo-shared(三 demo 共享 CSS / 工具)→ demo-bar.css (绿色头) + demo
 - **core 不依赖框架**:`src/core/**` 不得出现 `from 'vue'` / `'react'`(构建后 `dist/core.js` 也不得 import vue/react/hyperformula/exceljs —— 重依赖全动态懒加载)。
 - **三壳同构**:给 `ViewerController` 加能力后,Vue 3 壳(components/ExcelViewer.vue)、React 壳(react/ExcelViewer.tsx)、Vue 2 壳(vue2/ExcelViewer.ts)都要接上,各自 e2e 覆盖。**任何 UI 变更先 Vue 3 落地, 再 1:1 复刻到 Vue 2 + React**(详见第 7 中心原则)。
 - **默认只读、零回归**:`editable` 关闭时行为与历史完全一致;编辑能力(单元格/样式/列宽行高/图片/增删行列/公式重算/导出回写)是 **opt-in**,全建在框架无关 core 的命令栈 + 前后快照事件上(见 README「编辑」章节)。
+- **★ 屏幕分辨率 / devicePixelRatio 安全(2026-07-10 钉死为原则)** — 所有"鼠标坐标 ↔ 单元格/图片/控制点"的定位**必须在 CSS/逻辑像素坐标系里算**,DPR(系统缩放 125%/150%、Retina 2x、浏览器 Ctrl+缩放)只允许影响 canvas **背景缓冲区**(`canvas.width = cssWidth*dpr` + `ctx.setTransform(dpr,…)` 提清晰度),**绝不进坐标/命中/布局数学**。
+    - ✅ **唯一鼠标→坐标入口 = `ViewerController.localXY(e)`**(`getBoundingClientRect()` + `e.clientX/Y`,产出 CSS 像素);网格 `metrics`(`colLeft`/`rowTop`)、`view.width/height`(`clientWidth/Height`)、DOM 叠加层定位(`placeInQuad` + `view.scroll`)全是 CSS 像素 —— 三者同系,DPR 无关。
+    - ❌ **禁止** `e.offsetX/offsetY`(不同浏览器/DPR 语义不一)、`e.pageX/layerX`、以及在命中/定位里乘除 `devicePixelRatio`/`dpr`。
+    - **新功能凡涉及点击/拖拽定位(选区、图片移动/缩放/裁剪控制点、填充柄、右键菜单命中等),一律走 `localXY` + `metrics`,不得另起坐标路径。** 背景:历史上出过"在我机器正常、别人机器点击定位到别的格"的 bug,根因就是坐标里混入了 DPR / 用了 offsetX。审查新交互代码时把这条当红线。
 - **e2e 浏览器**:`@playwright/test` 固定 `1.58.0`(对应本机缓存 chromium-1208,避开需下载的新版)。
 - **Vue 2 兼容底线 = Vue 2.6.12 ★(2026-06-08 钉死)** — `peerDependencies.vue` 声明 `^2.6.0 || ^2.7.0 || ^3.4.0`, 实际消费方就有 Vue 2.6.12 项目. 任何写进 `src/vue2/**` 的代码、任何文档里给 Vue 2 用户的示例, **不准用 Vue 2.7+ 才有的特性**, 包括但不限于:
     - ❌ **函数 ref / callback ref** (`h('div', { ref: (el) => ... })`) — Vue 2.7 backport, **Vue 2.6 完全忽略**. 必须用 string ref + `vm.$refs[name]` (见 [src/vue2/ExcelViewer.ts](src/vue2/ExcelViewer.ts) 的 `makeDomSlotFactory`).

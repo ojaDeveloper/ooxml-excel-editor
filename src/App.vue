@@ -6,11 +6,14 @@ import type { ViewerApi } from './core/plugin'
 import type { EditableTarget } from './core/edit/types'
 import type { PdfPageContext } from './core/export/types'
 import { demoSelectEditor } from './demo-shared/demo-editor'
+import { DEMO_RIBBON } from './demo-shared/demo-ribbon'
 
 const src = ref<File | string | undefined>(undefined)
 const fileName = ref<string>('')
 const dragOver = ref(false)
 const editMode = ref(false) // E0: 编辑模式闸门(默认只读)
+const ribbonMode = ref(true) // WPS 式选项卡 Ribbon 演示开关(1.16.0;默认开,与库默认一致);关 → 旧扁平 :toolbar
+const ribbonCfg = DEMO_RIBBON // 三 demo 共享的 WPS 分组配置(src/demo-shared/demo-ribbon.ts)
 
 // JSON 数据源 + 模板样式 overlay(P3 重设计 2026-06-08)演示
 // 模板的语义改了 —— 不再是"占位符 + 锚点表"那套数据替换;现在是"样式捐赠者":数据在 A1 自然位置,
@@ -374,7 +377,6 @@ const demoBarItems = computed<DemoItem[]>(() => {
       { id: 'cell-to-float', type: 'btn', label: '格→图', title: '把选中格的内嵌图拎成浮动图(WPS 嵌入→浮动)', onClick: cellToFloat },
       { id: 'ins-row', type: 'btn', label: '＋行', title: '选区上方插入行(E7)', onClick: insertRowAtSel },
       { id: 'del-row', type: 'btn', label: '－行', title: '删除选区行(E7)', onClick: deleteRowAtSel },
-      { id: 'paste-config', type: 'btn', label: '⚙ 粘贴配置', title: '配置 Ctrl+V/右键粘贴行为(覆盖/合并/仅值、目标合并清除、列宽…)', onClick: () => viewerRef.value?.openPasteConfigDialog() },
     )
   }
   return arr
@@ -475,6 +477,9 @@ function badgeStyle(rectOf: (r: number, c: number) => Rect, _tick: number) {
         <label v-if="src || jsonItems" class="edit-toggle" title="开启编辑模式(E0:闸门)">
           <input type="checkbox" v-model="editMode" /> 编辑模式
         </label>
+        <label v-if="src || jsonItems" class="ribbon-toggle" title="WPS 式选项卡 Ribbon(工具板块)vs 旧扁平工具栏">
+          <input type="checkbox" v-model="ribbonMode" /> Ribbon
+        </label>
       </div>
       <div class="grow" />
 
@@ -515,7 +520,9 @@ function badgeStyle(rectOf: (r: number, c: number) => Rect, _tick: number) {
         :file-name="fileName"
         :plugins="plugins"
         :cell-image-fit="cellImageFit"
+        @update:cell-image-fit="cellImageFit = $event"
         :editable="editMode"
+        @update:editable="editMode = $event"
         :pivot-table="true"
         :conditional-format="true"
         :recalc="editMode"
@@ -524,6 +531,7 @@ function badgeStyle(rectOf: (r: number, c: number) => Rect, _tick: number) {
         :read-only-cell-style="highlightReadOnly"
         :editor="demoSelectEditor"
         :toolbar="['find', 'filter', 'sort', 'clear-filter', 'separator', 'copy', 'format-painter', 'pivot-table', 'conditional-format', 'number-format', 'wrap-text', 'image-tools', 'freeze', 'separator', 'template', 'separator', 'zoom', 'export']"
+        :ribbon="ribbonMode ? ribbonCfg : undefined"
         @selection-change="(s) => { lastEvent = `选区 ${s.range.top + 1},${s.range.left + 1} → ${s.range.bottom + 1},${s.range.right + 1}`; selTick++ }"
         @cell-change="onCellChange"
         @dim-change="onDimChange"

@@ -4,10 +4,12 @@
  * 渲染/选区/交互/查找/筛选/导出 全部由 core 完成,React 与 Vue 共享 ~100% 引擎代码。
  */
 import {
+  Fragment,
   forwardRef,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -15,6 +17,10 @@ import {
 } from 'react'
 import type { ResolvedToolbarItem } from '@/components/toolbar-types'
 import { TOOLBAR_ICONS, svgWrap } from '@/components/toolbar-icons'
+import { resolveRibbon, isRibbonMode, isSeparatorId, isRowBreakId, sectionGroups, segmentGroupItems, TOOL_CATALOG, TOOL_CATALOG_BY_ID, type ToolSection, type RibbonUserState, type ResolvedRibbonGroup } from '@/components/ribbon-types'
+import { loadRibbonState, saveRibbonState, clearRibbonState, RIBBON_STORAGE_PREFIX } from '@/components/ribbon-persist'
+import { SettingsDialogHost } from '@/components/settings-dialog-host'
+import { buildStyleTool } from '@/components/toolbar-builtins'
 import type { ToolbarItem } from '@/core/plugin'
 import type { CellModel, CellStyleFn, CellStyleOverride, ImageAnchor, MergeRange, SheetModel, TransformModelFn, WorkbookModel } from '@/core/model/types'
 import type { EditableTarget, EditConfig } from '@/core/edit/types'
@@ -60,6 +66,7 @@ import type {
   ViewerApi,
 } from '@/core/plugin'
 import { useExcelDocument } from './use-excel-document'
+import { estimateWorkbookBytes, readHeapUsed, formatBytes } from '@/core/model/size-estimate'
 import './excel-viewer.css'
 
 export interface ExcelViewerProps {
@@ -115,6 +122,10 @@ export interface ExcelViewerProps {
   plugins?: ExcelPlugin[]
   /** 编辑总开关:默认 false = 只读(行为不变)。开启后才能进入编辑(E0:闸门) */
   editable?: boolean
+  /** 设置面板切换「编辑模式」回调 → 供受控父组件同步 editable(不接也可,组件内部覆盖生效) */
+  onEditableChange?: (value: boolean) => void
+  /** 设置面板改「内嵌图贴合」回调 → 供受控父组件同步 cellImageFit(不接也可) */
+  onCellImageFitChange?: (value: 'fill' | 'contain' | 'cover') => void
   /**
    * 透视表功能开关:默认 false = 关闭。开启后(还需 `editable`)工具栏 `pivot-table` 入口可见、
    * `createPivotTable`/`openPivotTableDialog` 等 API 生效、导出 .xlsx 回注真实 OOXML 透视表零件
@@ -166,6 +177,13 @@ export interface ExcelViewerProps {
    *   freeze / export / zoom / 'separator' (或 '|')
    */
   toolbar?: boolean | Array<string | import('@/core/plugin').ToolbarItem>
+  /**
+   * WPS 式选项卡 Ribbon(工具板块,跟 Vue 3/Vue 2 同 API):给 RibbonConfig 即启用多选项卡,
+   * 顶部一排板块名点击切换。不给则走 legacy `toolbar`(单板块、无 tab 条,行为不变)。false 隐藏。
+   */
+  ribbon?: import('../components/ribbon-types').RibbonConfig
+  /** Ribbon 板块布局持久化 key(localStorage);缺省用内置 key;传 null 关闭;仅启用 ribbon 时有意义。跟 Vue3/Vue2 同 API。 */
+  ribbonPersistKey?: string | null
   className?: string
   style?: CSSProperties
   onRendered?: (wb: WorkbookModel) => void
@@ -244,11 +262,21 @@ export interface ExcelViewerHandle {
   setPasteBehavior: (cfg: Partial<PasteBehavior> | null) => void
   openPasteConfigDialog: () => boolean
   pasteImageBlob: (blob: Blob, at?: { row: number; col: number }) => Promise<boolean>
+  getImageInsertMode: () => 'float' | 'cell'
+  setImageInsertMode: (mode: 'float' | 'cell') => void
+  insertImageBlob: (blob: Blob, mode?: 'float' | 'cell', at?: { row: number; col: number }) => Promise<boolean>
+  openImagePicker: (mode?: 'float' | 'cell', opts?: { multiple?: boolean }) => boolean
   getImages: () => ImageAnchor[]
   addImage: (anchor: ImageAnchor) => number
   removeImage: (index: number) => boolean
   moveImage: (index: number, dxPx: number, dyPx: number) => boolean
   resizeImage: (index: number, widthPx: number, heightPx: number) => boolean
+  resetImageSize: (index: number) => Promise<boolean>
+  setImageRotation: (index: number, deg: number) => boolean
+  rotateImage: (index: number, deltaDeg: number) => boolean
+  setImageCrop: (index: number, crop: { l: number; t: number; r: number; b: number } | undefined) => boolean
+  enterImageCrop: (index: number) => boolean
+  exitImageCrop: () => void
   getCellImages: () => { id: string; src: string; mime?: string }[]
   getCellImageAt: (row: number, col: number) => { id: string; src: string; mime?: string } | null
   openImageLightbox: (src: string, fileName?: string, mime?: string) => void
@@ -296,6 +324,7 @@ export interface ExcelViewerHandle {
   exportPdf: (opts?: PdfExportOptions) => Promise<Blob>
   downloadPdf: (opts?: PdfExportOptions) => Promise<void>
   print: (opts?: PrintOptions) => Promise<void>
+  openPrintPreview: (opts?: PrintOptions) => Promise<boolean>
   exportXlsx: (opts?: XlsxExportOptions) => Promise<Blob>
   downloadXlsx: (opts?: XlsxExportOptions) => Promise<void>
   exportJson: (opts?: SheetToJSONOptions) => string
@@ -316,6 +345,18 @@ function fmtNum(n: number): string {
 
 export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(function ExcelViewer(props, ref) {
   const { loading, error, workbook, progress, load, loadModel, sourceBuffer } = useExcelDocument()
+
+  // ---- 标题栏信息:源文件大小(精确)/ 数据体积估算(确定性)/ JS 堆增量(Chromium 粗略)----
+  const fileSize = sourceBuffer?.byteLength ?? null
+  const dataBytes = useMemo(() => (workbook ? estimateWorkbookBytes(workbook) : null), [workbook])
+  const heapBeforeRef = useRef<number | null>(readHeapUsed())
+  useEffect(() => { if (loading) heapBeforeRef.current = readHeapUsed() ?? heapBeforeRef.current }, [loading])
+  const [heapBytes, setHeapBytes] = useState<number | null>(null)
+  useEffect(() => {
+    if (!workbook) return
+    const after = readHeapUsed()
+    setHeapBytes(after != null && heapBeforeRef.current != null ? Math.max(0, after - heapBeforeRef.current) : null)
+  }, [workbook])
   const resolveWb = (w?: WorkbookModel | JsonInput): WorkbookModel | null =>
     !w ? null : isWorkbookModel(w) ? (w as WorkbookModel) : jsonToWorkbook(w as JsonInput, props.jsonOptions)
   const [activeSheet, setActiveSheet] = useState(0)
@@ -337,6 +378,12 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
   }
   const displayFileName = props.fileName || (props.workbook ? 'JSON 数据' : workbook?.sheets[0]?.name || '')
   const [findOpen, setFindOpen] = useState(false)
+  const [activeSectionId, setActiveSectionId] = useState('')
+  const effectivePersistKey = props.ribbonPersistKey === null ? null : props.ribbonPersistKey || RIBBON_STORAGE_PREFIX
+  const [ribbonUserState, setRibbonUserState] = useState<RibbonUserState | null>(() => (effectivePersistKey ? loadRibbonState(effectivePersistKey) : null))
+  const settingsHostRef = useRef<SettingsDialogHost | null>(null)
+  if (!settingsHostRef.current) settingsHostRef.current = new SettingsDialogHost()
+  useEffect(() => () => settingsHostRef.current?.dispose(), [])
   // 工具栏下拉菜单全局唯一 open id (header 导出 + action toolbar 各项的子菜单)
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null)
   useEffect(() => {
@@ -413,10 +460,13 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
     if (propsRef.current.transformModel) m = propsRef.current.transformModel(m) ?? m
     return m
   }
+  // 设置面板可在运行时覆盖 editable(null=跟随 prop);父组件更新 prop 时清覆盖(见下方编辑配置同步 effect)
+  const editableOverrideRef = useRef<boolean | null>(null)
+  const cellImageFitOverrideRef = useRef<'fill' | 'contain' | 'cover' | null>(null)
   function buildEditConfig(): EditConfig {
     const p = propsRef.current
     return {
-      editable: p.editable,
+      editable: editableOverrideRef.current ?? p.editable,
       pivotTable: p.pivotTable,
       conditionalFormat: p.conditionalFormat,
       cellReadOnly: p.cellReadOnly,
@@ -642,6 +692,7 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
 
   // ---- 编辑配置同步(E0) ----
   useEffect(() => {
+    editableOverrideRef.current = null // 父组件更新 editable prop → 清运行时覆盖,让 prop 重新做主
     controllerRef.current?.setEditConfig(buildEditConfig())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.editable, props.cellReadOnly, props.readOnlyRanges, props.editableTargets, props.strictDimensions, props.recalc, props.formulaEngine, props.pasteBehavior, props.readOnlyPrompt])
@@ -661,6 +712,7 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
 
   // ---- WPS 内嵌图贴合方式同步 ----
   useEffect(() => {
+    cellImageFitOverrideRef.current = null // 父组件更新 prop → 清运行时覆盖
     if (props.cellImageFit) controllerRef.current?.setCellImageFit(props.cellImageFit)
   }, [props.cellImageFit])
 
@@ -775,11 +827,21 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
       setPasteBehavior: (cfg) => controllerRef.current?.setPasteBehavior(cfg),
       openPasteConfigDialog: () => controllerRef.current?.openPasteConfigDialog() ?? false,
       pasteImageBlob: (blob, at) => controllerRef.current?.pasteImageBlob(blob, at) ?? Promise.resolve(false),
+      getImageInsertMode: () => controllerRef.current?.getImageInsertMode() ?? 'float',
+      setImageInsertMode: (m) => controllerRef.current?.setImageInsertMode(m),
+      insertImageBlob: (blob, mode, at) => controllerRef.current?.insertImageBlob(blob, mode, at) ?? Promise.resolve(false),
+      openImagePicker: (mode, opts) => controllerRef.current?.openImagePicker(mode, opts) ?? false,
       getImages: () => controllerRef.current?.getImages() ?? [],
       addImage: (a) => controllerRef.current?.addImage(a) ?? -1,
       removeImage: (i) => controllerRef.current?.removeImage(i) ?? false,
       moveImage: (i, dx, dy) => controllerRef.current?.moveImage(i, dx, dy) ?? false,
       resizeImage: (i, w, h) => controllerRef.current?.resizeImage(i, w, h) ?? false,
+      resetImageSize: (i) => controllerRef.current?.resetImageSize(i) ?? Promise.resolve(false),
+      setImageRotation: (i, deg) => controllerRef.current?.setImageRotation(i, deg) ?? false,
+      rotateImage: (i, d) => controllerRef.current?.rotateImage(i, d) ?? false,
+      setImageCrop: (i, crop) => controllerRef.current?.setImageCrop(i, crop) ?? false,
+      enterImageCrop: (i) => controllerRef.current?.enterImageCrop(i) ?? false,
+      exitImageCrop: () => controllerRef.current?.exitImageCrop(),
       getCellImages: () => controllerRef.current?.getCellImages() ?? [],
       getCellImageAt: (row, col) => controllerRef.current?.getCellImageAt(row, col) ?? null,
       openImageLightbox: (src, fileName, mime) => controllerRef.current?.openImageLightbox(src, fileName, mime),
@@ -824,6 +886,7 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
       exportPdf: (opts) => chain(opts, (o) => controllerRef.current!.exportPdf(o)),
       downloadPdf: (opts) => chain(opts, (o) => controllerRef.current!.downloadPdf(o)),
       print: (opts) => chain(opts, (o) => controllerRef.current!.print(o)),
+      openPrintPreview: (opts?: PrintOptions) => controllerRef.current ? controllerRef.current.openPrintPreview(opts) : Promise.resolve(false),
       exportXlsx: (opts) => chain(opts, (o) => controllerRef.current!.exportXlsx(o)),
       downloadXlsx: (opts) => chain(opts, (o) => controllerRef.current!.downloadXlsx(o)),
       exportJson: (opts) => controllerRef.current?.exportJson(opts) ?? '{}',
@@ -888,6 +951,50 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
     openConditionalFormatDialog: () => controllerRef.current?.openConditionalFormatDialog() ?? false,
     setSelectionNumberFormat: (code) => controllerRef.current?.setSelectionNumberFormat(code) ?? false,
     openNumberFormatDialog: () => controllerRef.current?.openNumberFormatDialog() ?? false,
+    // WPS 工具栏样式/编辑便利 (1.16.0)
+    getSelectionFontState: () => controllerRef.current?.getSelectionFontState() ?? { bold: false, italic: false, underline: false },
+    getSelectionAlignState: () => controllerRef.current?.getSelectionAlignState() ?? {},
+    toggleSelectionFont: (prop) => controllerRef.current?.toggleSelectionFont(prop) ?? false,
+    setSelectionUnderline: (style) => controllerRef.current?.setSelectionUnderline(style) ?? false,
+    setSelectionFontName: (name) => controllerRef.current?.setSelectionFontName(name) ?? false,
+    setSelectionFontSize: (size) => controllerRef.current?.setSelectionFontSize(size) ?? false,
+    adjustSelectionFontSize: (d) => controllerRef.current?.adjustSelectionFontSize(d) ?? false,
+    setSelectionHAlign: (h) => controllerRef.current?.setSelectionHAlign(h) ?? false,
+    setSelectionVAlign: (v) => controllerRef.current?.setSelectionVAlign(v) ?? false,
+    setSelectionBorders: (kind, color) => controllerRef.current?.setSelectionBorders(kind, color) ?? false,
+    mergeCenterSelection: () => controllerRef.current?.mergeCenterSelection() ?? false,
+    clearSelectionCells: (mode) => controllerRef.current?.clearSelectionCells(mode) ?? false,
+    freezePanes: (mode) => controllerRef.current?.freezePanes(mode) ?? false,
+    getFreezeState: () => controllerRef.current?.getFreezeState() ?? { frozenRows: 0, frozenCols: 0 },
+    sortByKeys: (keys) => controllerRef.current?.sortByKeys(keys) ?? false,
+    openSortDialog: () => controllerRef.current?.openSortDialog() ?? false,
+    setSelectionRowsHidden: (h) => controllerRef.current?.setSelectionRowsHidden(h) ?? false,
+    setSelectionColsHidden: (h) => controllerRef.current?.setSelectionColsHidden(h) ?? false,
+    autoFitSelection: (axis) => controllerRef.current?.autoFitSelection(axis) ?? false,
+    adjustSelectionIndent: (d) => controllerRef.current?.adjustSelectionIndent(d) ?? false,
+    adjustSelectionDecimals: (d) => controllerRef.current?.adjustSelectionDecimals(d) ?? false,
+    applySelectionStyle: (patch) => controllerRef.current?.applySelectionStyle(patch) ?? false,
+    applyTableStyle: (preset) => controllerRef.current?.applyTableStyle(preset) ?? false,
+    fillSelection: (dir, mode) => controllerRef.current?.fillSelection(dir, mode) ?? false,
+    fillSeries: (spec) => controllerRef.current?.fillSeries(spec) ?? false,
+    openFillSeriesDialog: () => controllerRef.current?.openFillSeriesDialog() ?? false,
+    flashFill: () => controllerRef.current?.flashFill() ?? false,
+    convertSelection: (mode) => controllerRef.current?.convertSelection(mode) ?? false,
+    autoSumSelection: (fn) => controllerRef.current?.autoSumSelection(fn) ?? false,
+    cutSelection: () => controllerRef.current?.cutSelection() ?? Promise.resolve(false),
+    clearSelectionFormat: () => controllerRef.current?.clearSelectionFormat() ?? false,
+    getPageSetup: () => controllerRef.current?.getPageSetup() ?? {},
+    setPageSetup: (ps) => controllerRef.current?.setPageSetup(ps) ?? false,
+    setPageBreaks: (rows, cols) => controllerRef.current?.setPageBreaks(rows, cols) ?? false,
+    setPrintAreaFromSelection: () => controllerRef.current?.setPrintAreaFromSelection() ?? false,
+    togglePageBreakAt: (kind) => controllerRef.current?.togglePageBreakAt(kind) ?? false,
+    clearPageBreaks: () => controllerRef.current?.clearPageBreaks() ?? false,
+    openPageSetupDialog: () => controllerRef.current?.openPageSetupDialog() ?? false,
+    getBackground: () => controllerRef.current?.getBackground(),
+    getWatermark: () => controllerRef.current?.getWatermark(),
+    setBackground: (bg) => controllerRef.current?.setBackground(bg) ?? false,
+    setWatermark: (wm) => controllerRef.current?.setWatermark(wm) ?? false,
+    openBackgroundDialog: () => controllerRef.current?.openBackgroundDialog() ?? false,
     startFormatPainter: (sticky) => controllerRef.current?.startFormatPainter(sticky) ?? false,
     isFormatPainterArmed: () => controllerRef.current?.isFormatPainterArmed() ?? false,
     cancelFormatPainter: () => controllerRef.current?.cancelFormatPainter(),
@@ -912,11 +1019,21 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
     setPasteBehavior: (cfg) => controllerRef.current?.setPasteBehavior(cfg),
     openPasteConfigDialog: () => controllerRef.current?.openPasteConfigDialog() ?? false,
     pasteImageBlob: (blob, at) => controllerRef.current?.pasteImageBlob(blob, at) ?? Promise.resolve(false),
+    getImageInsertMode: () => controllerRef.current?.getImageInsertMode() ?? 'float',
+    setImageInsertMode: (m) => controllerRef.current?.setImageInsertMode(m),
+    insertImageBlob: (blob, mode, at) => controllerRef.current?.insertImageBlob(blob, mode, at) ?? Promise.resolve(false),
+    openImagePicker: (mode, opts) => controllerRef.current?.openImagePicker(mode, opts) ?? false,
     getImages: () => controllerRef.current?.getImages() ?? [],
     addImage: (a) => controllerRef.current?.addImage(a) ?? -1,
     removeImage: (i) => controllerRef.current?.removeImage(i) ?? false,
     moveImage: (i, dx, dy) => controllerRef.current?.moveImage(i, dx, dy) ?? false,
     resizeImage: (i, w, h) => controllerRef.current?.resizeImage(i, w, h) ?? false,
+    resetImageSize: (i) => controllerRef.current?.resetImageSize(i) ?? Promise.resolve(false),
+    setImageRotation: (i, deg) => controllerRef.current?.setImageRotation(i, deg) ?? false,
+    rotateImage: (i, d) => controllerRef.current?.rotateImage(i, d) ?? false,
+    setImageCrop: (i, crop) => controllerRef.current?.setImageCrop(i, crop) ?? false,
+    enterImageCrop: (i) => controllerRef.current?.enterImageCrop(i) ?? false,
+    exitImageCrop: () => controllerRef.current?.exitImageCrop(),
     getCellImages: () => controllerRef.current?.getCellImages() ?? [],
     getCellImageAt: (row, col) => controllerRef.current?.getCellImageAt(row, col) ?? null,
     openImageLightbox: (src, fileName, mime) => controllerRef.current?.openImageLightbox(src, fileName, mime),
@@ -961,6 +1078,7 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
     exportPdf: (opts) => chain(opts, (o) => controllerRef.current!.exportPdf(o)),
     downloadPdf: (opts) => chain(opts, (o) => controllerRef.current!.downloadPdf(o)),
     print: (opts) => chain(opts, (o) => controllerRef.current!.print(o)),
+    openPrintPreview: (opts?: PrintOptions) => controllerRef.current ? controllerRef.current.openPrintPreview(opts) : Promise.resolve(false),
     exportXlsx: (opts) => chain(opts, (o) => controllerRef.current!.exportXlsx(o)),
     downloadXlsx: (opts) => chain(opts, (o) => controllerRef.current!.downloadXlsx(o)),
     exportJson: (opts) => controllerRef.current?.exportJson(opts) ?? '{}',
@@ -1097,6 +1215,9 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
   }
   function builtinTool(id: string): ResolvedToolbarItem | null {
     const ctrl = controllerRef.current
+    // 1.16.0:样式类工具委托给中性构造器,三壳共用
+    const styled = buildStyleTool(id, { controller: ctrl, editable: !!props.editable, hasSelection: !!selection })
+    if (styled) return styled
     switch (id) {
       case 'find': return bi({ id, iconSvg: I('find'), label: '查找', title: '查找 (Ctrl+F)', active: findOpen, onClick: () => (findOpen ? closeFind() : setFindOpen(true)) })
       case 'filter': return bi({ id, iconSvg: I('filter'), label: '筛选', title: '切换自动筛选', active: !!sheet?.autoFilterRange, onClick: () => ctrl?.toggleAutoFilter() })
@@ -1112,6 +1233,8 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
           items: [
             bi({ id: 'sort-asc', label: '升序 (A → Z / 小 → 大)', active: !!(act && sortState?.col === act.col && sortState.dir === 'asc'), disabled, onClick: () => ctrl?.sortActiveColumn('asc') }),
             bi({ id: 'sort-desc', label: '降序 (Z → A / 大 → 小)', active: !!(act && sortState?.col === act.col && sortState.dir === 'desc'), disabled, onClick: () => ctrl?.sortActiveColumn('desc') }),
+            bi({ id: 'sort-custom-sep', type: 'separator' }),
+            bi({ id: 'sort-custom', label: '自定义排序…', title: '多关键字排序', onClick: () => ctrl?.openSortDialog() }),
           ],
         })
       }
@@ -1188,30 +1311,90 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
     if (it.items?.length) out.items = it.items.map((c) => resolveItem(c, kind))
     return out
   }
-  const resolvedToolbar: ResolvedToolbarItem[] = (() => {
-    if (props.toolbar === false) return []
-    const entries: Array<string | ToolbarItem> = Array.isArray(props.toolbar) ? props.toolbar : ['find', 'filter', 'sort']
+  // ---- Ribbon 布局(1:1 跟 Vue 3 SFC resolveRibbon / toolsForActive) ----
+  const resolveToolsForIds = (ids: string[], customItems: Record<string, ToolbarItem>): ResolvedToolbarItem[] => {
     const out: ResolvedToolbarItem[] = []
-    for (const e of entries) {
-      if (typeof e === 'string') {
-        if (e === 'separator' || e === '|') out.push({ id: 'sep-' + out.length, type: 'separator', kind: 'builtin' })
-        else { const b = builtinTool(e); if (b) out.push(b) }
-      } else {
-        out.push(resolveItem(e, 'custom'))
-      }
+    for (const id of ids) {
+      if (isRowBreakId(id)) out.push({ id: 'br-' + out.length, type: 'rowbreak', kind: 'builtin' })
+      else if (isSeparatorId(id)) out.push({ id: 'sep-' + out.length, type: 'separator', kind: 'builtin' })
+      else if (customItems[id]) out.push(resolveItem(customItems[id], 'custom'))
+      else { const b = builtinTool(id); if (b) { b.size = b.size ?? TOOL_CATALOG_BY_ID[id]?.size ?? 'small'; out.push(b) } }
     }
-    for (const p of plugins) for (const it of p.toolbar ?? []) out.push(resolveItem(it, 'plugin'))
     return out
+  }
+  const ribbonModeActive = isRibbonMode(props.ribbon, props.toolbar)
+  const ribbonLayout = resolveRibbon({ ribbon: props.ribbon, toolbar: props.toolbar, userState: ribbonModeActive && effectivePersistKey ? ribbonUserState : null })
+  // 板块变化 / 首挂载:激活 id 失效时重置为解析默认(effect 避免 render 中 setState)
+  useEffect(() => {
+    if (!ribbonLayout.sections) return
+    if (!ribbonLayout.sections.some((s) => s.id === activeSectionId)) setActiveSectionId(ribbonLayout.activeSectionId)
+  }, [ribbonLayout.sections, ribbonLayout.activeSectionId, activeSectionId])
+  const activeSection = ribbonLayout.sections
+    ? (ribbonLayout.sections.find((s) => s.id === activeSectionId) ?? ribbonLayout.sections[0])
+    : null
+  // WPS 分组:每个命名组解析成 items,插件项追加到最后一组
+  const groupsForActive: ResolvedRibbonGroup[] = (() => {
+    if (!activeSection) return []
+    const groups = sectionGroups(activeSection).map((g) => ({ id: g.id, name: g.name, items: resolveToolsForIds(g.tools, ribbonLayout.customItems) }))
+    const pluginItems: ResolvedToolbarItem[] = []
+    for (const p of plugins) for (const it of p.toolbar ?? []) pluginItems.push(resolveItem(it, 'plugin'))
+    if (pluginItems.length) {
+      if (groups.length) groups[groups.length - 1].items.push(...pluginItems)
+      else groups.push({ id: 'plugins', name: '', items: pluginItems })
+    }
+    return groups
   })()
-  const showActionBar = props.toolbar !== false && resolvedToolbar.length > 0
+  const toolsForActive: ResolvedToolbarItem[] = groupsForActive.flatMap((g) => g.items)
+  const resolvedToolbar = toolsForActive
+  const showActionBar = !!ribbonLayout.sections && toolsForActive.length > 0
+  const showRibbonTabs = !ribbonLayout.singleSection && !!ribbonLayout.sections
+  const showRibbonSettings = ribbonModeActive
   const visibleSheetCount = workbook ? workbook.sheets.filter((s) => s.state === 'visible').length : 0
   const STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2]
   const setZoomClamped = (z: number) => setZoom(Math.min(3, Math.max(0.3, z)))
+  // 统一设置面板(工具板块管理 + 视图设置)
+  const openSettings = () => {
+    settingsHostRef.current?.show({
+      sections: ribbonLayout.sections ?? [],
+      activeSectionId,
+      catalog: TOOL_CATALOG,
+      zoom,
+      editable: editableOverrideRef.current ?? !!props.editable,
+      cellImageFit: cellImageFitOverrideRef.current ?? props.cellImageFit ?? 'fill',
+      pasteBehavior: controllerRef.current?.getPasteBehavior() ?? DEFAULT_PASTE_BEHAVIOR,
+      onRibbonChange: (sections: ToolSection[], activeId: string) => {
+        const us: RibbonUserState = { v: 1, sections, activeSectionId: activeId }
+        setRibbonUserState(us)
+        if (effectivePersistKey) saveRibbonState(effectivePersistKey, us)
+        setActiveSectionId(activeId)
+      },
+      onRuntimeChange: (patch: { zoom?: number; editable?: boolean; cellImageFit?: 'fill' | 'contain' | 'cover'; pasteBehavior?: PasteBehavior }) => {
+        if (patch.zoom != null) setZoomClamped(patch.zoom)
+        if (patch.editable != null) { editableOverrideRef.current = patch.editable; controllerRef.current?.setEditConfig(buildEditConfig()); props.onEditableChange?.(patch.editable) }
+        if (patch.cellImageFit != null) { cellImageFitOverrideRef.current = patch.cellImageFit; controllerRef.current?.setCellImageFit(patch.cellImageFit); props.onCellImageFitChange?.(patch.cellImageFit) }
+        if (patch.pasteBehavior != null) controllerRef.current?.setPasteBehavior(patch.pasteBehavior)
+      },
+      onReset: () => {
+        if (effectivePersistKey) clearRibbonState(effectivePersistKey)
+        setRibbonUserState(null)
+        setActiveSectionId(resolveRibbon({ ribbon: props.ribbon, toolbar: props.toolbar, userState: null }).activeSectionId)
+      },
+    })
+  }
   // 子组件: 工具栏下拉菜单 (header 导出 / action toolbar 各项的子菜单 共用)
   const ToolbarMenu = ({ items, onPick, className = 'rxl-tb-menu' }: { items: ResolvedToolbarItem[]; onPick: (it: ResolvedToolbarItem) => void; className?: string }) => (
     <div className={className} data-tb-menu="true">
       {items.map((it) => it.type === 'separator' ? (
         <div key={it.id} className="sep" />
+      ) : it.input ? (
+        <input
+          key={it.id}
+          className="mi-input"
+          placeholder={it.input.placeholder}
+          defaultValue={it.input.value}
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => { if (e.key === 'Enter') { it.input!.onCommit((e.target as HTMLInputElement).value); onPick(it) } }}
+        />
       ) : (
         <button
           key={it.id}
@@ -1219,11 +1402,14 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
           disabled={!!it.disabled}
           title={it.title}
           onClick={(e) => { e.stopPropagation(); if (!it.disabled) onPick(it) }}
+          onMouseEnter={() => { if (!it.disabled) it.onHover?.() }}
+          onMouseLeave={() => it.onHoverEnd?.()}
         >
-          {it.iconSvg ? <span className="ic" dangerouslySetInnerHTML={{ __html: svgWrap(it.iconSvg) }} />
+          {it.swatch ? <span className="sw" style={{ background: it.swatch }} />
+            : it.iconSvg ? <span className="ic" dangerouslySetInnerHTML={{ __html: svgWrap(it.iconSvg) }} />
             : it.icon ? <span className="ic-e">{it.icon}</span>
             : null}
-          <span className="lb">{it.label || it.id}</span>
+          {it.label && <span className="lb">{it.label}</span>}
         </button>
       ))}
     </div>
@@ -1231,6 +1417,31 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
   const filterPopup = controller?.getFilterPopup() ?? null
   const tooltip = tooltipRef.current
   const visibleSheets = workbook ? workbook.sheets.map((s, i) => ({ s, i })).filter(({ s }) => s.state === 'visible') : []
+
+  // 一个 Ribbon 工具按钮(large 大 / small 小),含下拉 (1:1 跟 Vue 3 RibbonBar)
+  const renderRibbonTool = (it: ResolvedToolbarItem, large: boolean) => {
+    if (it.type === 'separator') return <span key={it.id} className="rxl-rb-vsep" />
+    const hasSub = !!it.items?.length
+    const open = menuOpenId === it.id
+    return (
+      <div key={it.id} className="rxl-at-dd" data-tb-menu="true">
+        <button
+          className={'rxl-rb-btn ' + (large ? 'rxl-rb-large' : 'rxl-rb-small') + (it.active ? ' active' : '') + (open ? ' open' : '') + (!large && hasSub && it.label ? ' combo' : '')}
+          disabled={!!it.disabled}
+          title={it.title || it.label || it.id}
+          onClick={(e) => { e.stopPropagation(); if (it.disabled) return; if (hasSub) setMenuOpenId(open ? null : it.id); else { it.onClick?.(); setMenuOpenId(null) } }}
+        >
+          {it.iconSvg ? <span className={large ? 'rxl-rb-ic-lg' : 'rxl-rb-ic-sm'} dangerouslySetInnerHTML={{ __html: svgWrap(it.iconSvg) }} />
+            : it.icon ? <span className="rxl-at-ic-e">{it.icon}</span> : null}
+          {large
+            ? <span className="rxl-rb-lb">{it.label}{hasSub && <span className="rxl-rb-caret-inline">▾</span>}</span>
+            : ((hasSub || it.showLabel) && it.label ? <span className="rxl-rb-lb-sm">{it.label}</span> : null)}
+          {!large && hasSub && <span className="rxl-rb-caret" dangerouslySetInnerHTML={{ __html: svgWrap(I('caret')) }} />}
+        </button>
+        {hasSub && open && <ToolbarMenu items={it.items!} onPick={(sub) => { if (!sub.keepOpen) setMenuOpenId(null); sub.onClick?.() }} />}
+      </div>
+    )
+  }
 
   return (
     <div className={'rxl' + (props.className ? ' ' + props.className : '')} style={props.style} onKeyDown={onRootKeyDown}>
@@ -1243,7 +1454,12 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
             {displayFileName || '未命名工作簿'}
             {effectiveTemplateName && <span className="tpl"> · 模板: {effectiveTemplateName}</span>}
           </span>
-          <span className="meta">{visibleSheetCount} 个工作表</span>
+          <span className="meta">
+            {visibleSheetCount} 个工作表
+            {fileSize != null && <> · 源文件 {formatBytes(fileSize)}</>}
+            {dataBytes != null && <> · <span title="模型数据体积估算(确定性;非真实 JS 堆,实际堆约 1.5~3x)">数据约 {formatBytes(dataBytes)}</span></>}
+            {heapBytes != null && <> · <span title="JS 堆增量(performance.memory;仅 Chromium、整页口径、被安全分桶粗化)">堆约 {formatBytes(heapBytes)}<span className="rough">粗略</span></span></>}
+          </span>
           <div className="spacer" />
           {/* 导出下拉 */}
           <div className="rxl-export-wrap" data-tb-menu="true">
@@ -1279,8 +1495,58 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
         </div>
       )}
 
-      {/* Action 工具栏 (1:1 跟 Vue 3 SFC ActionToolbar) — SVG 图标 + 下拉子菜单 */}
-      {workbook && showActionBar && (
+      {/* Ribbon 选项卡条 (1:1 跟 Vue 3 SFC RibbonBar) — 多板块才显示 */}
+      {workbook && showActionBar && showRibbonTabs && (
+        <div className="rxl-ribbon-tabs" role="tablist">
+          {ribbonLayout.sections!.map((s) => (
+            <button
+              key={s.id}
+              className={'rxl-ribbon-tab' + (s.id === activeSectionId ? ' active' : '')}
+              role="tab"
+              aria-selected={s.id === activeSectionId}
+              onClick={() => setActiveSectionId(s.id)}
+            >
+              {s.name}
+            </button>
+          ))}
+          <span style={{ flex: '1 1 auto' }} />
+          {showRibbonSettings && (
+            <button className="rxl-ribbon-gear" title="设置(工具板块 / 常规 / 视图)" onClick={openSettings}>
+              <span className="ic" dangerouslySetInnerHTML={{ __html: svgWrap(I('settings')) }} /><span className="lbl">设置</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* WPS 分组面板 (1:1 跟 Vue 3 RibbonBar) — 多板块时;单板块 legacy 走下方扁平工具栏 */}
+      {workbook && showActionBar && showRibbonTabs && (
+        <div className="rxl-rb-panel">
+          {groupsForActive.map((g, gi) => (
+            <Fragment key={g.id}>
+              {gi > 0 && <div className="rxl-rb-sep" />}
+              <div className="rxl-rb-group">
+                <div className="rxl-rb-body">
+                  {segmentGroupItems(g.items).map((seg, si) => seg.kind === 'large'
+                    ? renderRibbonTool(seg.item, true)
+                    : (
+                      <div key={si} className="rxl-rb-smalls">
+                        {seg.rows.map((row, ri) => (
+                          <div key={ri} className="rxl-rb-row">
+                            {row.map((it) => renderRibbonTool(it, false))}
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                </div>
+                {g.name && <div className="rxl-rb-gname">{g.name}</div>}
+              </div>
+            </Fragment>
+          ))}
+        </div>
+      )}
+
+      {/* Action 工具栏 (legacy 单板块) — SVG 图标 + 下拉子菜单 */}
+      {workbook && showActionBar && !showRibbonTabs && (
         <div className="rxl-action-toolbar">
           {resolvedToolbar.map((it) => {
             if (it.type === 'separator') return <span key={it.id} className="rxl-at-divider" />
@@ -1308,7 +1574,7 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
                 {hasSub && open && (
                   <ToolbarMenu
                     items={it.items!}
-                    onPick={(sub) => { setMenuOpenId(null); sub.onClick?.() }}
+                    onPick={(sub) => { if (!sub.keepOpen) setMenuOpenId(null); sub.onClick?.() }}
                   />
                 )}
               </div>

@@ -14,6 +14,9 @@
 import type { RawPackage } from './raw-xml'
 import { parseRels, toArray, basename } from './raw-xml'
 import type { CellImage, SheetModel } from '../model/types'
+// dispImgIdOf 已迁入 model 层(单一真相源:解析层与写入层共用);此处 re-export 保持既有导入路径不破坏。
+export { dispImgIdOf } from '../model/dispimg'
+import { dispImgIdOf } from '../model/dispimg'
 
 const MIME: Record<string, string> = {
   png: 'image/png',
@@ -23,13 +26,6 @@ const MIME: Record<string, string> = {
   bmp: 'image/bmp',
   svg: 'image/svg+xml',
   webp: 'image/webp',
-}
-
-/** 从单元格公式里抽 DISPIMG id;非 DISPIMG 返 undefined */
-export function dispImgIdOf(formula: string | undefined): string | undefined {
-  if (!formula || formula.indexOf('DISPIMG') < 0) return undefined
-  const m = /DISPIMG\s*\(\s*"([^"]+)"/i.exec(formula)
-  return m ? m[1] : undefined
 }
 
 /**

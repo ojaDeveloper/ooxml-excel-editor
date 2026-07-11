@@ -73,7 +73,7 @@ function onButton(it: ResolvedToolbarItem) {
 }
 function onPick(it: ResolvedToolbarItem) {
   run(it)
-  openMenuId.value = null
+  if (!it.keepOpen) openMenuId.value = null
 }
 function iconHtml(it: ResolvedToolbarItem): string | null {
   return it.iconSvg ? svgWrap(it.iconSvg) : null

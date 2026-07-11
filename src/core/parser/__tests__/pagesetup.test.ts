@@ -46,4 +46,12 @@ describe('parsePageSetup', () => {
     const r = mk({ printTitlesRow: 'Sheet1!$3:$5' })
     expect(r?.printTitleRows).toEqual([2, 4])
   })
+
+  it('打印选项 gridLines/headings(仅 true 才记,默认关不污染)', () => {
+    expect(mk({ showGridLines: true })?.printGridLines).toBe(true)
+    expect(mk({ showRowColHeaders: true })?.printHeadings).toBe(true)
+    // 默认 / false 不产生字段(避免与"用户没设过"混淆、避免 dirty 误判)
+    expect(mk({ orientation: 'portrait', showGridLines: false })?.printGridLines).toBeUndefined()
+    expect(mk({ orientation: 'portrait' })?.printHeadings).toBeUndefined()
+  })
 })

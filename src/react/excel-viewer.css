@@ -34,6 +34,7 @@
   margin-left: 4px;
 }
 .rxl-toolbar .meta { color: #888; }
+.rxl-toolbar .meta .rough { font-size: 10px; color: #b0b4ba; margin-left: 2px; vertical-align: 1px; }
 .rxl-toolbar .spacer { flex: 1; }
 .rxl-export-wrap { position: relative; }
 .rxl-export-btn {
@@ -83,7 +84,10 @@
 .rxl-tb-menu .mi.active { color: #1a73e8; }
 .rxl-tb-menu .mi .ic { display: inline-flex; width: 16px; }
 .rxl-tb-menu .mi .ic-e { width: 16px; text-align: center; }
+.rxl-tb-menu .mi .sw { width: 15px; height: 15px; border-radius: 3px; border: 1px solid rgba(0,0,0,.18); flex: 0 0 auto; }
 .rxl-tb-menu .sep { height: 1px; background: #eef0f2; margin: 4px 2px; }
+.rxl-tb-menu .mi-input { margin: 3px 6px; height: 26px; padding: 0 8px; border: 1px solid #d0d5dd; border-radius: 4px; font: inherit; font-size: 13px; outline: none; }
+.rxl-tb-menu .mi-input:focus { border-color: #217346; }
 .rxl-zoom { display: flex; align-items: center; gap: 4px; }
 .rxl-zoom button {
   width: 24px;
@@ -104,6 +108,82 @@
 }
 
 /* ============ ActionToolbar (操作工具栏, 1:1 跟 Vue 3 SFC) ============ */
+.rxl-ribbon-tabs {
+  display: flex;
+  align-items: stretch;
+  height: 32px;
+  padding: 0 8px;
+  gap: 2px;
+  background: #f7f8fa;
+  border-bottom: 1px solid #e2e4e7;
+  flex: 0 0 auto;
+}
+.rxl-ribbon-tab {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  cursor: pointer;
+  font-size: 13px;
+  color: #555;
+  white-space: nowrap;
+}
+.rxl-ribbon-tab:hover { color: #217346; }
+.rxl-ribbon-tab.active {
+  color: #217346;
+  border-bottom-color: #217346;
+  font-weight: 600;
+}
+/* —— WPS 分组面板 (1:1 跟 Vue 3 RibbonBar .rb-*) —— */
+.rxl-rb-panel {
+  display: flex; align-items: stretch; height: 78px; padding: 3px 4px 0;
+  background: #fff; border-bottom: 1px solid #e2e4e7; overflow: visible; flex: 0 0 auto;
+}
+.rxl-rb-sep { width: 1px; align-self: center; height: 58px; margin: 0 4px; background: #edeef0; flex: 0 0 auto; }
+.rxl-rb-group { display: flex; flex-direction: column; flex: 0 0 auto; padding: 0 2px; }
+.rxl-rb-body { flex: 1 1 auto; display: flex; align-items: center; gap: 3px; padding: 2px 2px 0; }
+.rxl-rb-gname { flex: 0 0 auto; text-align: center; font-size: 11px; color: #9aa0a6; line-height: 16px; padding-bottom: 1px; }
+.rxl-rb-smalls { display: flex; flex-direction: column; justify-content: center; height: 58px; gap: 2px; }
+.rxl-rb-row { display: flex; align-items: center; gap: 2px; }
+.rxl-rb-btn {
+  display: inline-flex; align-items: center; border: 1px solid transparent; border-radius: 5px;
+  background: none; cursor: pointer; color: #3c3c3c; white-space: nowrap; font: inherit;
+}
+.rxl-rb-btn:hover:not(:disabled) { background: #eef3ef; border-color: #dfe6e1; }
+.rxl-rb-btn:disabled { color: #c0c3c7; cursor: default; }
+.rxl-rb-btn.active { background: #e2efe6; color: #217346; border-color: #bcd9c6; }
+.rxl-rb-btn.open { background: #e9ece9; }
+.rxl-rb-large { flex-direction: column; justify-content: center; gap: 2px; min-width: 46px; height: 58px; padding: 4px 6px; }
+.rxl-rb-ic-lg { display: inline-flex; }
+.rxl-rb-ic-lg svg { width: 22px; height: 22px; }
+.rxl-rb-lb { font-size: 12px; line-height: 1.1; display: inline-flex; align-items: center; gap: 1px; }
+.rxl-rb-caret-inline { font-size: 9px; opacity: .6; }
+.rxl-rb-small { height: 26px; padding: 0 5px; gap: 3px; }
+.rxl-rb-ic-sm { display: inline-flex; }
+.rxl-rb-ic-sm svg { width: 16px; height: 16px; }
+.rxl-rb-lb-sm { font-size: 12px; }
+.rxl-rb-small.combo { min-width: 58px; justify-content: space-between; border: 1px solid #dfe1e4; background: #fff; }
+.rxl-rb-caret { display: inline-flex; opacity: .55; margin-left: -1px; }
+.rxl-rb-caret svg { width: 11px; height: 11px; }
+.rxl-rb-vsep { width: 1px; align-self: center; height: 22px; margin: 0 2px; background: #edeef0; }
+.rxl-ribbon-gear {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  margin-right: 4px;
+  border: 1px solid #d0d5dd;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+  color: #475467;
+  font-size: 12px;
+}
+.rxl-ribbon-gear:hover { color: #217346; border-color: #217346; background: #f2faf5; }
+.rxl-ribbon-gear .ic { display: inline-flex; }
+.rxl-ribbon-gear .lbl { line-height: 1; }
 .rxl-action-toolbar {
   position: relative;
   display: flex;

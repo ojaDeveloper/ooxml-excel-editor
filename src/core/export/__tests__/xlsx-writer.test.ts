@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ExcelJS from 'exceljs'
 import { workbookToXlsxBlob } from '../xlsx-writer'
+import { parsePageSetup } from '../../parser/exceljs-adapter'
 import { parseWorkbook } from '../../parser/index'
 import type { CellStyle, SheetModel, WorkbookModel } from '../../model/types'
 import { cellKey } from '../../model/types'
@@ -70,6 +71,19 @@ describe('xlsx-writer 往返(从模型重建 → 重解析,值/样式/合并/几
     expect(ws.views?.[0]?.state).toBe('frozen') // 冻结存活
   })
 
+  it('页面选项卡往返:方向 + 打印网格线/行号列标(printOptions)导出后重解析存活(批 B)', async () => {
+    const wb = workbook()
+    wb.sheets[0].pageSetup = { orientation: 'landscape', printGridLines: true, printHeadings: true }
+    const buf = await (await workbookToXlsxBlob(wb)).arrayBuffer()
+    const wb2 = new ExcelJS.Workbook()
+    await wb2.xlsx.load(buf)
+    const ws = wb2.getWorksheet('S1')!
+    const ps = parsePageSetup(ws)
+    expect(ps?.orientation).toBe('landscape')
+    expect(ps?.printGridLines, '打印网格线往返').toBe(true)
+    expect(ps?.printHeadings, '打印行号列标往返').toBe(true)
+  })
+
   it('富文本往返:每段字体(颜色/粗体)不丢', async () => {
     const wb = workbook()
     wb.sheets[0].cells.set(cellKey(1, 1), {
@@ -88,6 +102,24 @@ describe('xlsx-writer 往返(从模型重建 → 重解析,值/样式/合并/几
     expect(String(cell.rich?.[0].font?.color).toUpperCase()).toBe('#FF0000') // 红(以前导出丢)
     expect(cell.rich?.[0].font?.bold).toBe(true)
     expect(String(cell.rich?.[1].font?.color).toUpperCase()).toBe('#0000FF') // 蓝
+  })
+
+  it('双下划线往返:underlineStyle=double 导出为 "double",重解析仍是 double', async () => {
+    const wb = workbook()
+    wb.sheets[0].styles.push(style({ font: { name: 'Arial', size: 11, bold: false, italic: false, underline: true, underlineStyle: 'double', strike: false, color: '#000000' } }))
+    const dblId = wb.sheets[0].styles.length - 1
+    wb.sheets[0].cells.set(cellKey(1, 1), { row: 1, col: 1, type: 'string', raw: 'U', styleId: dblId } as never)
+    const buf = await (await workbookToXlsxBlob(wb)).arrayBuffer()
+    // ExcelJS 直读:underline 写成字符串 'double'
+    const wb2 = new ExcelJS.Workbook()
+    await wb2.xlsx.load(buf)
+    expect(wb2.getWorksheet('S1')!.getCell(2, 2).font?.underline).toBe('double')
+    // 我们的解析器往返:underline=true + underlineStyle='double'
+    const re = await parseWorkbook(buf)
+    const cell = re.sheets[0].cells.get(cellKey(1, 1))!
+    const f = re.sheets[0].styles[cell.styleId!].font
+    expect(f.underline).toBe(true)
+    expect(f.underlineStyle).toBe('double')
   })
 
   it('编辑一格再导出:新值进入 xlsx', async () => {

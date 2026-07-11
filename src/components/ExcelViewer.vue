@@ -27,6 +27,7 @@ import { ViewerController, type ContextMenuBeforePayload, type ContextMenuShowPa
 import type { EditableTarget, EditConfig } from '@/core/edit/types'
 import type { PasteBehavior } from '@/core/edit/paste-behavior'
 import { DEFAULT_PASTE_BEHAVIOR } from '@/core/edit/paste-behavior'
+import { estimateWorkbookBytes, readHeapUsed } from '@/core/model/size-estimate'
 import type { FormulaEngineFactory } from '@/core/formula/engine'
 import type { CellChangePayload, DimChangePayload, DirtyChangePayload, ImageChangePayload, StructChangePayload } from '@/core/edit/edit-controller'
 import type { EditorResolver, CellEditorFactory } from '@/core/edit/editor-context'
@@ -38,9 +39,15 @@ import ExportDialog from './ExportDialog.vue'
 import FindBar from './FindBar.vue'
 import FilterPopup from './FilterPopup.vue'
 import ActionToolbar from './ActionToolbar.vue'
+import RibbonBar from './RibbonBar.vue'
 import ExportProgressOverlay from './ExportProgressOverlay.vue'
 import type { ExportConfig } from './export-types'
 import type { ResolvedToolbarItem } from './toolbar-types'
+import type { RibbonConfig, ToolSection, ResolvedRibbonGroup } from './ribbon-types'
+import { resolveRibbon, isRibbonMode, isSeparatorId, isRowBreakId, TOOL_CATALOG, TOOL_CATALOG_BY_ID, sectionGroups } from './ribbon-types'
+import { loadRibbonState, saveRibbonState, clearRibbonState, RIBBON_STORAGE_PREFIX } from './ribbon-persist'
+import { SettingsDialogHost } from './settings-dialog-host'
+import { buildStyleTool } from './toolbar-builtins'
 import { TOOLBAR_ICONS } from './toolbar-icons'
 
 const props = withDefaults(
@@ -88,6 +95,19 @@ const props = withDefaults(
      * 插件 ExcelPlugin.toolbar 贡献的项总会追加(opt-in)。
      */
     toolbar?: boolean | Array<string | ToolbarItem>
+    /**
+     * WPS 式选项卡 Ribbon(工具板块):把工具按「板块」分组成多个选项卡,顶部一排板块名,
+     * 点谁显示谁下面的工具行。给 RibbonConfig 即启用多选项卡;不给则走 legacy `toolbar`
+     * (单板块、无 tab 条,行为不变)。false 隐藏整条。板块可在设置面板里由用户自定义并持久化。
+     */
+    ribbon?: RibbonConfig
+    /**
+     * Ribbon 板块布局的持久化 key(localStorage)。缺省用内置 key 存;传自定义字符串隔离多实例;
+     * 传 null 关闭持久化(用户在设置面板的板块改动仅当前会话生效)。仅在启用 `ribbon` 时有意义。
+     * (注:用 null 而非 false 作关闭标记 —— Vue 3 defineProps 会把含 false 的联合类型当 Boolean prop,
+     *  缺省时误判成 false;null 不触发此转换。)
+     */
+    ribbonPersistKey?: string | null
     /** 编辑总开关:默认 false = 只读(行为不变)。开启后才能进入编辑(E0:闸门) */
     editable?: boolean
     /**
@@ -188,9 +208,15 @@ function effectiveTransform(wb: WorkbookModel): WorkbookModel {
   if (props.transformModel) m = props.transformModel(m) ?? m
   return m
 }
+// 设置面板可在运行时覆盖 editable(null=跟随 prop);父组件更新 prop 时清覆盖,让 prop 重新做主
+const editableOverride = ref<boolean | null>(null)
+watch(() => props.editable, () => { editableOverride.value = null })
+// 内嵌图贴合方式的运行时覆盖(仅用于设置面板回显;实际经 controller.setCellImageFit 生效)
+const cellImageFitOverride = ref<'fill' | 'contain' | 'cover' | null>(null)
+watch(() => props.cellImageFit, () => { cellImageFitOverride.value = null })
 // 编辑配置(E0:默认只读;开 editable + 可按格/区域只读)
 const effectiveEditConfig = computed<EditConfig>(() => ({
-  editable: props.editable,
+  editable: editableOverride.value ?? props.editable,
   pivotTable: props.pivotTable,
   conditionalFormat: props.conditionalFormat,
   cellReadOnly: props.cellReadOnly,
@@ -250,9 +276,20 @@ const emit = defineEmits<{
   (e: 'before-context-menu', payload: ContextMenuBeforePayload): void
   /** 右键菜单"展示"通知(Plan C):无论内置是否弹都触发,供自渲染或事件流串到业务 */
   (e: 'context-menu', payload: ContextMenuShowPayload): void
+  /** 设置面板切换「编辑模式」→ 供父组件 v-model:editable 同步(不接也可,组件内部覆盖生效) */
+  (e: 'update:editable', value: boolean): void
+  /** 设置面板改「内嵌图贴合」→ 供父组件 v-model:cellImageFit 同步(不接也可) */
+  (e: 'update:cellImageFit', value: 'fill' | 'contain' | 'cover'): void
 }>()
 
 const { loading, error, workbook, load, loadModel, progress, sourceBuffer } = useExcelDocument()
+
+// ---- 标题栏信息:源文件大小(精确)/ 数据体积估算(确定性)/ JS 堆增量(Chromium 粗略)----
+const fileSize = computed(() => sourceBuffer.value?.byteLength ?? null)
+const dataBytes = computed(() => (workbook.value ? estimateWorkbookBytes(workbook.value) : null))
+const heapBytes = ref<number | null>(null)
+let heapBefore: number | null = readHeapUsed() // 挂载前基线(兜底)
+watch(loading, (on) => { if (on) heapBefore = readHeapUsed() ?? heapBefore }) // 每次加载开始前重新取基线
 
 /** 把 :workbook prop 转成 WorkbookModel(支持 WorkbookModel 直传 + JsonInput 自动构造)。 */
 function resolveWorkbookInput(w: WorkbookModel | JsonInput | undefined): WorkbookModel | null {
@@ -480,6 +517,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   controller?.dispose()
+  settingsHost.dispose()
   pluginOverlayHost?.dispose()
   pluginCleanups.forEach((fn) => fn())
   if (workbook.value) revokeImages(workbook.value)
@@ -518,6 +556,8 @@ watch(workbook, async (wb) => {
   activeSheet.value = wb.activeSheet
   await nextTick()
   rebuildRenderer()
+  const after = readHeapUsed()
+  heapBytes.value = after != null && heapBefore != null ? Math.max(0, after - heapBefore) : null
   emit('rendered', wb)
 })
 
@@ -716,6 +756,7 @@ const downloadImage = (opts?: ImageExportOptions): Promise<void> => chain(opts, 
 const exportPdf = (opts?: PdfExportOptions): Promise<Blob> => chain(opts, (o) => controller!.exportPdf(o))
 const downloadPdf = (opts?: PdfExportOptions): Promise<void> => chain(opts, (o) => controller!.downloadPdf(o))
 const print = (opts?: PrintOptions): Promise<void> => chain(opts, (o) => controller!.print(o))
+const openPrintPreview = (opts?: PrintOptions): Promise<boolean> => controller ? controller.openPrintPreview(opts) : Promise.resolve(false)
 
 /** 工具栏触发 PDF: 捕获 jspdf 缺失等错误,给用户可读提示而非静默失败 */
 async function onExportPdf() {
@@ -853,6 +894,50 @@ const viewerApi: ViewerApi = {
   openConditionalFormatDialog: () => controller?.openConditionalFormatDialog() ?? false,
   setSelectionNumberFormat: (code) => controller?.setSelectionNumberFormat(code) ?? false,
   openNumberFormatDialog: () => controller?.openNumberFormatDialog() ?? false,
+  // WPS 工具栏样式/编辑便利 (1.16.0)
+  getSelectionFontState: () => controller?.getSelectionFontState() ?? { bold: false, italic: false, underline: false },
+  getSelectionAlignState: () => controller?.getSelectionAlignState() ?? {},
+  toggleSelectionFont: (prop) => controller?.toggleSelectionFont(prop) ?? false,
+  setSelectionUnderline: (style) => controller?.setSelectionUnderline(style) ?? false,
+  setSelectionFontName: (name) => controller?.setSelectionFontName(name) ?? false,
+  setSelectionFontSize: (size) => controller?.setSelectionFontSize(size) ?? false,
+  adjustSelectionFontSize: (d) => controller?.adjustSelectionFontSize(d) ?? false,
+  setSelectionHAlign: (h) => controller?.setSelectionHAlign(h) ?? false,
+  setSelectionVAlign: (v) => controller?.setSelectionVAlign(v) ?? false,
+  setSelectionBorders: (kind, color) => controller?.setSelectionBorders(kind, color) ?? false,
+  mergeCenterSelection: () => controller?.mergeCenterSelection() ?? false,
+  clearSelectionCells: (mode) => controller?.clearSelectionCells(mode) ?? false,
+  freezePanes: (mode) => controller?.freezePanes(mode) ?? false,
+  getFreezeState: () => controller?.getFreezeState() ?? { frozenRows: 0, frozenCols: 0 },
+  sortByKeys: (keys) => controller?.sortByKeys(keys) ?? false,
+  openSortDialog: () => controller?.openSortDialog() ?? false,
+  setSelectionRowsHidden: (h) => controller?.setSelectionRowsHidden(h) ?? false,
+  setSelectionColsHidden: (h) => controller?.setSelectionColsHidden(h) ?? false,
+  autoFitSelection: (axis) => controller?.autoFitSelection(axis) ?? false,
+  adjustSelectionIndent: (d) => controller?.adjustSelectionIndent(d) ?? false,
+  adjustSelectionDecimals: (d) => controller?.adjustSelectionDecimals(d) ?? false,
+  applySelectionStyle: (patch) => controller?.applySelectionStyle(patch) ?? false,
+  applyTableStyle: (preset) => controller?.applyTableStyle(preset) ?? false,
+  fillSelection: (dir, mode) => controller?.fillSelection(dir, mode) ?? false,
+  fillSeries: (spec) => controller?.fillSeries(spec) ?? false,
+  openFillSeriesDialog: () => controller?.openFillSeriesDialog() ?? false,
+  flashFill: () => controller?.flashFill() ?? false,
+  convertSelection: (mode) => controller?.convertSelection(mode) ?? false,
+  autoSumSelection: (fn) => controller?.autoSumSelection(fn) ?? false,
+  cutSelection: () => controller?.cutSelection() ?? Promise.resolve(false),
+  clearSelectionFormat: () => controller?.clearSelectionFormat() ?? false,
+  getPageSetup: () => controller?.getPageSetup() ?? {},
+  setPageSetup: (ps) => controller?.setPageSetup(ps) ?? false,
+  setPageBreaks: (rows, cols) => controller?.setPageBreaks(rows, cols) ?? false,
+  setPrintAreaFromSelection: () => controller?.setPrintAreaFromSelection() ?? false,
+  togglePageBreakAt: (kind) => controller?.togglePageBreakAt(kind) ?? false,
+  clearPageBreaks: () => controller?.clearPageBreaks() ?? false,
+  openPageSetupDialog: () => controller?.openPageSetupDialog() ?? false,
+  getBackground: () => controller?.getBackground(),
+  getWatermark: () => controller?.getWatermark(),
+  setBackground: (bg) => controller?.setBackground(bg) ?? false,
+  setWatermark: (wm) => controller?.setWatermark(wm) ?? false,
+  openBackgroundDialog: () => controller?.openBackgroundDialog() ?? false,
   startFormatPainter: (sticky) => controller?.startFormatPainter(sticky) ?? false,
   isFormatPainterArmed: () => controller?.isFormatPainterArmed() ?? false,
   cancelFormatPainter: () => controller?.cancelFormatPainter(),
@@ -877,11 +962,21 @@ const viewerApi: ViewerApi = {
   setPasteBehavior: (cfg) => controller?.setPasteBehavior(cfg),
   openPasteConfigDialog: () => controller?.openPasteConfigDialog() ?? false,
   pasteImageBlob: (blob, at) => controller?.pasteImageBlob(blob, at) ?? Promise.resolve(false),
+  getImageInsertMode: () => controller?.getImageInsertMode() ?? 'float',
+  setImageInsertMode: (m) => controller?.setImageInsertMode(m),
+  insertImageBlob: (blob, mode, at) => controller?.insertImageBlob(blob, mode, at) ?? Promise.resolve(false),
+  openImagePicker: (mode, opts) => controller?.openImagePicker(mode, opts) ?? false,
   getImages: () => controller?.getImages() ?? [],
   addImage: (a) => controller?.addImage(a) ?? -1,
   removeImage: (i) => controller?.removeImage(i) ?? false,
   moveImage: (i, dx, dy) => controller?.moveImage(i, dx, dy) ?? false,
   resizeImage: (i, w, h) => controller?.resizeImage(i, w, h) ?? false,
+  resetImageSize: (i) => controller?.resetImageSize(i) ?? Promise.resolve(false),
+  setImageRotation: (i, deg) => controller?.setImageRotation(i, deg) ?? false,
+  rotateImage: (i, d) => controller?.rotateImage(i, d) ?? false,
+  setImageCrop: (i, crop) => controller?.setImageCrop(i, crop) ?? false,
+  enterImageCrop: (i) => controller?.enterImageCrop(i) ?? false,
+  exitImageCrop: () => controller?.exitImageCrop(),
   getCellEditString: () => controller?.getCellEditString() ?? '',
   canEditActiveCell: () => controller?.canEditActiveCell() ?? false,
   commitActiveCellValue: (value, move) => controller?.commitActiveCellValue(value, move) ?? false,
@@ -934,6 +1029,7 @@ const viewerApi: ViewerApi = {
   exportPdf,
   downloadPdf,
   print,
+  openPrintPreview,
   exportXlsx: (opts) => chain(opts, (o) => controller!.exportXlsx(o)),
   downloadXlsx: (opts) => chain(opts, (o) => controller!.downloadXlsx(o)),
   exportJson: (opts) => controller?.exportJson(opts) ?? '{}',
@@ -979,6 +1075,9 @@ function bi(o: Partial<ResolvedToolbarItem> & { id: string }): ResolvedToolbarIt
   return { kind: 'builtin', ...o }
 }
 function builtinTool(id: string): ResolvedToolbarItem | null {
+  // 1.16.0:样式类工具(加粗/对齐/框线/合并/缩进/行列)委托给中性构造器,三壳共用
+  const styled = buildStyleTool(id, { controller: controller ?? null, editable: !!props.editable, hasSelection: !!selection.value })
+  if (styled) return styled
   switch (id) {
     case 'find':
       return bi({
@@ -1033,6 +1132,8 @@ function builtinTool(id: string): ResolvedToolbarItem | null {
             disabled,
             onClick: () => controller?.sortActiveColumn('desc'),
           }),
+          bi({ id: 'sort-custom-sep', type: 'separator' }),
+          bi({ id: 'sort-custom', label: '自定义排序…', title: '多关键字排序', onClick: () => controller?.openSortDialog() }),
         ],
       })
     }
@@ -1238,32 +1339,114 @@ function resolveItem(it: ToolbarItem, kind: 'custom' | 'plugin'): ResolvedToolba
   }
 }
 
-const resolvedToolbar = computed<ResolvedToolbarItem[]>(() => {
+/** 把一组工具 id(含分隔线字面量 / 自定义合成 id)解析成 ResolvedToolbarItem[](附带 WPS size) */
+function resolveToolsForIds(ids: string[], customItems: Record<string, ToolbarItem>): ResolvedToolbarItem[] {
+  const out: ResolvedToolbarItem[] = []
+  for (const id of ids) {
+    if (isRowBreakId(id)) {
+      out.push({ id: 'br-' + out.length, type: 'rowbreak', kind: 'builtin' })
+    } else if (isSeparatorId(id)) {
+      out.push({ id: 'sep-' + out.length, type: 'separator', kind: 'builtin' })
+    } else if (customItems[id]) {
+      out.push(resolveItem(customItems[id], 'custom'))
+    } else {
+      const b = builtinTool(id)
+      if (b) { b.size = b.size ?? TOOL_CATALOG_BY_ID[id]?.size ?? 'small'; out.push(b) }
+    }
+  }
+  return out
+}
+
+// ---- Ribbon 持久化(localStorage;仅 Ribbon 模式生效) ----
+const ribbonModeActive = computed(() => isRibbonMode(props.ribbon, props.toolbar))
+const effectivePersistKey = computed(() => (props.ribbonPersistKey === null ? null : props.ribbonPersistKey || RIBBON_STORAGE_PREFIX))
+const ribbonUserState = ref(effectivePersistKey.value ? loadRibbonState(effectivePersistKey.value) : null)
+
+/** 解析 Ribbon 布局(板块结构 + 持久化用户态,仅 ribbon 模式并入) */
+const ribbonLayout = computed(() =>
+  resolveRibbon({
+    ribbon: props.ribbon,
+    toolbar: props.toolbar,
+    userState: ribbonModeActive.value && effectivePersistKey.value ? ribbonUserState.value : null,
+  }),
+)
+
+/** 当前激活板块 id(可写:点 tab 切换);布局变化时重置为解析出的默认 */
+const activeSectionId = ref('')
+watch(
+  ribbonLayout,
+  (l) => {
+    if (!l.sections) return
+    if (!l.sections.some((s) => s.id === activeSectionId.value)) activeSectionId.value = l.activeSectionId
+  },
+  { immediate: true },
+)
+
+/** 激活板块 + 其命名组(WPS 分组渲染);把插件项追加到最后一组 */
+const groupsForActive = computed<ResolvedRibbonGroup[]>(() => {
   // 选区/查找/筛选/渲染状态变化时重算 active/disabled/label
   void renderTick.value
   void selVersion.value
   void findVersion.value
   void filterVersion.value
-  if (props.toolbar === false) return []
-  const entries: Array<string | ToolbarItem> = Array.isArray(props.toolbar) ? props.toolbar : ['find', 'filter', 'sort']
-  const out: ResolvedToolbarItem[] = []
-  for (const e of entries) {
-    if (typeof e === 'string') {
-      if (e === 'separator' || e === '|') out.push({ id: 'sep-' + out.length, type: 'separator', kind: 'builtin' })
-      else {
-        const b = builtinTool(e)
-        if (b) out.push(b)
-      }
-    } else {
-      out.push(resolveItem(e, 'custom'))
-    }
+  const l = ribbonLayout.value
+  if (!l.sections) return []
+  const sec = l.sections.find((s) => s.id === activeSectionId.value) ?? l.sections[0]
+  const groups = sectionGroups(sec).map((g) => ({ id: g.id, name: g.name, items: resolveToolsForIds(g.tools, l.customItems) }))
+  const pluginItems: ResolvedToolbarItem[] = []
+  for (const p of normalizedPlugins.value) for (const it of p.toolbar ?? []) pluginItems.push(resolveItem(it, 'plugin'))
+  if (pluginItems.length) {
+    if (groups.length) groups[groups.length - 1].items.push(...pluginItems)
+    else groups.push({ id: 'plugins', name: '', items: pluginItems })
   }
-  for (const p of normalizedPlugins.value) {
-    for (const it of p.toolbar ?? []) out.push(resolveItem(it, 'plugin'))
-  }
-  return out
+  return groups
 })
-const showActionBar = computed(() => props.toolbar !== false && resolvedToolbar.value.length > 0)
+
+/** 扁平化(legacy 单板块 ActionToolbar 路径 + 自定义 toolbar slot 用) */
+const toolsForActive = computed<ResolvedToolbarItem[]>(() => groupsForActive.value.flatMap((g) => g.items))
+
+/** 向后兼容别名:自定义 toolbar slot 仍拿 items */
+const resolvedToolbar = toolsForActive
+const showActionBar = computed(() => !!ribbonLayout.value.sections && toolsForActive.value.length > 0)
+/** 齿轮仅在 Ribbon 模式(自定义或内置默认布局)时出现 */
+const showRibbonSettings = computed(() => ribbonModeActive.value)
+
+// ---- 统一设置面板(工具板块管理 + 视图设置) ----
+const settingsHost = new SettingsDialogHost()
+function persistUserState(sections: ToolSection[], activeId: string) {
+  const key = effectivePersistKey.value
+  ribbonUserState.value = { v: 1, sections, activeSectionId: activeId }
+  if (key) saveRibbonState(key, ribbonUserState.value)
+}
+function openSettings() {
+  const l = ribbonLayout.value
+  settingsHost.show({
+    sections: l.sections ?? [],
+    activeSectionId: activeSectionId.value,
+    catalog: TOOL_CATALOG,
+    zoom: zoom.value,
+    editable: editableOverride.value ?? !!props.editable,
+    cellImageFit: cellImageFitOverride.value ?? props.cellImageFit ?? 'fill',
+    pasteBehavior: controller?.getPasteBehavior() ?? DEFAULT_PASTE_BEHAVIOR,
+    onRibbonChange: (sections, activeId) => {
+      persistUserState(sections, activeId)
+      activeSectionId.value = activeId
+    },
+    onRuntimeChange: (patch) => {
+      if (patch.zoom != null) zoom.value = patch.zoom
+      if (patch.editable != null) { editableOverride.value = patch.editable; emit('update:editable', patch.editable) }
+      if (patch.cellImageFit != null) { cellImageFitOverride.value = patch.cellImageFit; controller?.setCellImageFit(patch.cellImageFit); emit('update:cellImageFit', patch.cellImageFit) }
+      if (patch.pasteBehavior != null) controller?.setPasteBehavior(patch.pasteBehavior)
+    },
+    onReset: () => {
+      const key = effectivePersistKey.value
+      if (key) clearRibbonState(key)
+      ribbonUserState.value = null
+      const fresh = resolveRibbon({ ribbon: props.ribbon, toolbar: props.toolbar, userState: null })
+      activeSectionId.value = fresh.activeSectionId
+    },
+  })
+}
 
 // ---------------- 插件运行时 ----------------
 const pluginHandlers = new Map<PluginEvent, Set<(p: any) => void>>()
@@ -1319,6 +1502,9 @@ watch([renderTick, normalizedPlugins], renderPluginOverlays, { flush: 'post' })
         :file-name="displayFileName"
         :template-name="effectiveTemplateName"
         :sheet-count="workbook.sheets.filter((s) => s.state === 'visible').length"
+        :file-size="fileSize"
+        :data-bytes="dataBytes"
+        :heap-bytes="heapBytes"
         :zoom="zoom"
         @update:zoom="zoom = $event"
         @export-image="downloadImage()"
@@ -1329,9 +1515,18 @@ watch([renderTick, normalizedPlugins], renderPluginOverlays, { flush: 'post' })
       />
     </slot>
 
-    <!-- 可配置/可插件 操作工具栏(查找/筛选/排序 + 插件项) -->
+    <!-- 可配置/可插件 操作工具栏:多板块 → RibbonBar 选项卡;单板块 → 扁平 ActionToolbar(零回归) -->
     <slot v-if="workbook && showActionBar" name="toolbar" :items="resolvedToolbar">
-      <ActionToolbar :items="resolvedToolbar" />
+      <RibbonBar
+        v-if="!ribbonLayout.singleSection"
+        :sections="ribbonLayout.sections!"
+        :active-section-id="activeSectionId"
+        :groups="groupsForActive"
+        :show-settings="showRibbonSettings"
+        @update:active-section-id="activeSectionId = $event"
+        @open-settings="openSettings"
+      />
+      <ActionToolbar v-else :items="resolvedToolbar" />
     </slot>
 
     <div v-if="workbook" class="formula-bar">

@@ -17,7 +17,7 @@ import type { CellSnapshot } from '../../model/snapshot'
 // JSDOM 默认环境的 textarea 是有的, 但 canvas.getContext('2d').measureText 可能没. vitest 默认 jsdom
 // 通过 vi.stubGlobal 或者 mock canvas, 这里直接用真实环境
 
-function makeSnapshot(text = ''): CellSnapshot {
+function makeSnapshot(text = '', editText?: string): CellSnapshot {
   return {
     row: 0,
     col: 0,
@@ -25,6 +25,7 @@ function makeSnapshot(text = ''): CellSnapshot {
     raw: text || null,
     computed: text || null,
     text,
+    editText: editText ?? text,
     style: {
       font: { name: 'Calibri', size: 11, bold: false, italic: false, underline: false, strike: false, color: '#000000' },
       fill: { type: 'none' },
@@ -66,6 +67,21 @@ describe('defaultCellEditor — Phase 1 长文本撑高 (2026-06-08)', () => {
     const el = made instanceof HTMLElement ? made : made.el
     expect(el.tagName).toBe('TEXTAREA')
     expect(el.className).toContain('ooxml-cell-editor')
+  })
+
+  it('①b 播种优先用 editText(可编辑串),而非 text(格式化结果)', () => {
+    // 公式格:text 是结果 "0.152",editText 是 "=B3/C3" → 编辑器应显示可编辑串
+    const ctx = makeCtx('', { snapshot: makeSnapshot('0.152', '=B3/C3') })
+    const made = defaultCellEditor(ctx)
+    const el = (made instanceof HTMLElement ? made : made.el) as HTMLTextAreaElement
+    expect(el.value).toBe('=B3/C3')
+  })
+
+  it('① initialText 优先级最高(键入即编辑),压过 editText', () => {
+    const ctx = makeCtx('', { initialText: 'x', snapshot: makeSnapshot('0.152', '=B3/C3') })
+    const made = defaultCellEditor(ctx)
+    const el = (made instanceof HTMLElement ? made : made.el) as HTMLTextAreaElement
+    expect(el.value).toBe('x')
   })
 
   it('② getDesiredHeight 钩子已暴露 (具体高度计算依赖 canvas measureText, jsdom 不支持, 走 e2e 覆盖)', () => {

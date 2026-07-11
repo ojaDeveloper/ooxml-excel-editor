@@ -9,6 +9,14 @@ test.describe('操作工具栏(可配置/可插件/响应式)', () => {
     await expect(badge).toHaveText('🔌')
   })
 
+  test('标题栏:文件名后附 工作表数 + 源文件大小 + 数据体积估算', async ({ page }) => {
+    await loadSample(page)
+    const meta = page.locator('.toolbar .meta')
+    await expect(meta).toContainText('个工作表')
+    await expect(meta).toContainText('源文件') // 精确源文件大小
+    await expect(meta).toContainText('数据约') // 模型数据体积估算(确定性)
+  })
+
   test('查找开关 + 筛选 toggle 自动筛选', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await loadSample(page)

@@ -2,7 +2,7 @@
  * 编辑命令(框架无关)。每个命令 apply 时**捕获逆向载荷**,逆向统一为 restore-cells
  * (精确还原一组格的底层 CellModel),于是 undo/redo 跨 值/区域/清空(及后续样式/图片)同一套栈。
  */
-import type { CellModel, CellStyleOverride, ColumnInfo, ConditionalRule, ImageAnchor, MergeRange, RowInfo, SheetModel, WorkbookModel } from '../model/types'
+import type { CellModel, CellStyleOverride, ColumnInfo, ConditionalRule, ImageAnchor, MergeRange, PageSetupModel, RowInfo, SheetBackground, SheetModel, WatermarkModel, WorkbookModel } from '../model/types'
 import { cellKey } from '../model/types'
 import type { CellValue } from '../model/data-access'
 import { cloneCell } from '../model/snapshot'
@@ -41,6 +41,8 @@ export type EditCommand =
   | { kind: 'set-conditional'; rules: ConditionalRule[] }
   // 批注(1.11.0):设/清单元格批注,逆=restore-cells(精确还原前态格)
   | { kind: 'set-comment'; row: number; col: number; comment: string }
+  // 页面设置(1.16.0):替换式改 pageSetup / pageBreaks / background / watermark(哪个键在就替换哪个),逆=换回前态
+  | { kind: 'set-page-config'; pageSetup?: PageSetupModel; pageBreaks?: { rows: number[]; cols: number[] }; background?: SheetBackground; watermark?: WatermarkModel }
   | { kind: 'restore-merges'; merges: MergeRange[]; cells: { row: number; col: number; cell: CellModel | null }[] }
   // WPS 内嵌图 ⇄ 浮动图互转(第二期):由 EditController.exec 直接处理(需 workbook 级快照逆),不走 applyCommand
   | { kind: 'convert-to-cell'; imageIndex: number; row: number; col: number }
@@ -99,6 +101,7 @@ export function affectedOf(cmd: EditCommand): CellPos[] {
     case 'restore-wb':
     case 'unmerge-cells':
     case 'set-conditional':
+    case 'set-page-config':
     case 'convert-to-cell':
     case 'convert-to-cells':
     case 'convert-to-float':
@@ -188,6 +191,15 @@ export function applyCommand(sheet: SheetModel, cmd: EditCommand): ApplyResult {
     const prior = sheet.conditional
     sheet.conditional = cmd.rules
     return { inverse: { kind: 'set-conditional', rules: prior }, affected }
+  }
+  // 页面设置:哪个键在命令里就替换哪个(pageSetup / pageBreaks),逆=换回前态(含 undefined)
+  if (cmd.kind === 'set-page-config') {
+    const inv: { kind: 'set-page-config'; pageSetup?: PageSetupModel; pageBreaks?: { rows: number[]; cols: number[] }; background?: SheetBackground; watermark?: WatermarkModel } = { kind: 'set-page-config' }
+    if ('pageSetup' in cmd) { inv.pageSetup = sheet.pageSetup; sheet.pageSetup = cmd.pageSetup }
+    if ('pageBreaks' in cmd) { inv.pageBreaks = sheet.pageBreaks; sheet.pageBreaks = cmd.pageBreaks }
+    if ('background' in cmd) { inv.background = sheet.background; sheet.background = cmd.background }
+    if ('watermark' in cmd) { inv.watermark = sheet.watermark; sheet.watermark = cmd.watermark }
+    return { inverse: inv, affected }
   }
   // 批注:设/清,逆=restore-cells 精确还原前态格
   if (cmd.kind === 'set-comment') {

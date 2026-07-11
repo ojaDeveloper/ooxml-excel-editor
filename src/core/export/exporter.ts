@@ -14,11 +14,12 @@ import { GridMetrics } from '../layout/grid-metrics'
 import { anchorRect } from '../overlay/anchor'
 import { chartToOption } from '../overlay/chart-mapper'
 import { loadECharts } from '../overlay/echarts-loader'
-import { canvasToBlob, downloadBlob, loadImage } from './raster'
+import { canvasToBlob, downloadBlob, loadImage, resolveMargins, resolvePageSize } from './raster'
 import { compositeOverlays, type ExportDecorations } from './composite'
 import { exportToPdf, type ExportSheetImage } from './pdf'
 import { exportToVectorPdf, type VectorSheet } from './vector-pdf'
 import { printSheets } from './print'
+import { sliceToPages } from './paginate'
 import { toCsv, toWorkbookJson } from './data-export'
 import { workbookToXlsxBlob, type XlsxExportOptions } from './xlsx-writer'
 import type { SheetToJSONOptions } from '../model/data-access'
@@ -272,6 +273,10 @@ export class WorkbookExporter {
     if (ps.margins) d.margin = { top: ps.margins.top, right: ps.margins.right, bottom: ps.margins.bottom, left: ps.margins.left }
     // fitToPage → 适应页宽;否则按自然尺寸×scale(buildSheetImage 用 zoom 处理)
     d.fitToWidth = ps.fitToPage ? true : false
+    // 打印选项默认:网格线随 pageSetup.printGridLines(我方 PDF/打印底图会画);行号列标 includeHeaders 默认透传
+    // (当前合成管线不画行列头,仅作默认,真正带头输出待后续管线支持)。用户显式 opts 仍覆盖。
+    if (ps.printGridLines != null) d.gridlines = ps.printGridLines
+    if (ps.printHeadings != null) d.includeHeaders = ps.printHeadings
     return d
   }
 
@@ -365,6 +370,34 @@ export class WorkbookExporter {
       await yieldToEvent()
     }
     printSheets(images, { ...eff, title: eff.title ?? this.baseName() })
+  }
+
+  /**
+   * 打印预览:同 print() 的合成 + 分页管线,但**返回每页 canvas**(不开打印窗口),供预览对话框展示。
+   * 复用 pageSetupDefaults(纸张/方向/边距/网格线)+ buildSheetImage + sliceToPages,与实际打印所见一致。
+   */
+  async buildPrintPages(opts: PrintOptions = {}): Promise<{ sheetName: string; pages: HTMLCanvasElement[] }[]> {
+    const targets = this.resolveTargets(opts.target)
+    if (!targets.length) return []
+    const eff: PrintOptions = { ...this.pageSetupDefaults(targets[0]), ...opts }
+    const [pageW, pageH] = resolvePageSize(eff.format, eff.orientation)
+    const margin = resolveMargins(eff.margin)
+    const contentWmm = Math.max(1, pageW - margin.left - margin.right)
+    const contentHmm = Math.max(1, pageH - margin.top - margin.bottom)
+    const fitToWidth = eff.fitToWidth ?? true
+    const out: { sheetName: string; pages: HTMLCanvasElement[] }[] = []
+    for (const idx of targets) {
+      checkAborted(opts.signal)
+      const img = await this.buildSheetImage(idx, eff, true)
+      if (!img) continue
+      const slices = sliceToPages(img.canvas, img.bodyWcss, img.bodyHcss, {
+        contentWmm, contentHmm, fitToWidth, zoom: img.zoom,
+        repeatTop: img.repeatTop, repeatLeft: img.repeatLeft, corner: img.corner,
+      })
+      out.push({ sheetName: img.sheetName, pages: slices.map((s) => s.canvas) })
+      await yieldToEvent()
+    }
+    return out
   }
 
   // ====================== 数据导出(E8;复用读层 + 从模型重建 xlsx) ======================

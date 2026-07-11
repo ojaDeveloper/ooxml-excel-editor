@@ -50,6 +50,19 @@ describe('mutations.setCellValue(类型推断 + dimension)', () => {
     expect(s.cells.get(cellKey(0, 4))).toMatchObject({ type: 'formula', formula: '=A1+1', raw: null })
   })
 
+  it('DISPIMG 公式 → 自动派生 dispImgId(写入层不丢内嵌图);普通文本 → 无 dispImgId', () => {
+    const s = sheet()
+    setCellValue(s, 0, 0, '=_xlfn.DISPIMG("ID_abc",1)')
+    expect(s.cells.get(cellKey(0, 0))).toMatchObject({ type: 'formula', dispImgId: 'ID_abc' })
+    // 普通公式不带 dispImgId
+    setCellValue(s, 0, 1, '=A1+1')
+    expect(s.cells.get(cellKey(0, 1))).not.toHaveProperty('dispImgId')
+    // 用普通文本覆盖内嵌图格 → 替换语义生效,新格无 dispImgId(图移除)
+    setCellValue(s, 0, 0, 'hello')
+    expect(s.cells.get(cellKey(0, 0))).toMatchObject({ type: 'string', raw: 'hello' })
+    expect(s.cells.get(cellKey(0, 0))).not.toHaveProperty('dispImgId')
+  })
+
   it('纯数字字符串 → 数字;空串 → 删除', () => {
     const s = sheet()
     setCellValue(s, 1, 0, '3.14')

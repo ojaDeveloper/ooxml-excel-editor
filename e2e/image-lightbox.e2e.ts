@@ -46,13 +46,37 @@ function run(label: string, url: string, canvasSel: string, handle: string, rend
     expect(await call(page, handle, 'convertImageToCell', 0, 5, 1)).toBe(true)
     expect(await call(page, handle, 'getCellImageAt', 5, 1)).not.toBeNull() // (5,1) 现是内嵌图
 
+    // 内嵌图格 (5,1) 中心屏幕坐标(**每次现算**:模式切换会改布局高度,复用旧坐标会点偏一行)
+    const centerOf = async (rr: number, cc: number) => {
+      await page.waitForTimeout(150) // 等布局/滚动稳定
+      const box = (await page.locator(renderAreaSel).boundingBox())!
+      const rc = (await call(page, handle, 'rectOf', rr, cc)) as { x: number; y: number; w: number; h: number }
+      return { x: box.x + rc.x + rc.w / 2, y: box.y + rc.y + rc.h / 2 }
+    }
+
     // 3) 右键内嵌图格 → 菜单「查看大图 / 下载原图」→ 点开灯箱
-    const box = (await page.locator(renderAreaSel).boundingBox())!
-    const r = (await call(page, handle, 'rectOf', 5, 1)) as { x: number; y: number; w: number; h: number }
-    await page.mouse.click(box.x + r.x + r.w / 2, box.y + r.y + r.h / 2, { button: 'right' })
+    let pt = await centerOf(5, 1)
+    await page.mouse.click(pt.x, pt.y, { button: 'right' })
     await expect(menu).toBeVisible()
     await menu.getByText('查看大图').click()
     await expect(lb).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(lb).toBeHidden()
+
+    // 4) 【编辑模式】双击内嵌图格 → 全屏看原图(对齐 WPS),且不进文本编辑
+    pt = await centerOf(5, 1)
+    await page.mouse.dblclick(pt.x, pt.y)
+    await expect(lb).toBeVisible()
+    expect(await page.locator('textarea.ooxml-cell-editor').count(), '双击图不进文本编辑').toBe(0)
+    await page.keyboard.press('Escape')
+    await expect(lb).toBeHidden()
+
+    // 5) 【只读模式】双击内嵌图格 → 同样全屏看原图(单击不再放大,统一走双击,两模式一致)
+    await page.getByText('编辑模式').click() // 关编辑(布局变 → 坐标现算)
+    await page.waitForFunction((h) => !(window as any)[h].isCellEditable(5, 1), handle, { timeout: 5_000 })
+    pt = await centerOf(5, 1)
+    await page.mouse.dblclick(pt.x, pt.y)
+    await expect(lb, '只读模式双击图也全屏').toBeVisible()
     await page.keyboard.press('Escape')
     await expect(lb).toBeHidden()
   })

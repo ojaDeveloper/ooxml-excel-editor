@@ -221,6 +221,10 @@ export function parsePageSetup(ws: ExcelJS.Worksheet): PageSetupModel | undefine
   const cols = parseColSpan(ps.printTitlesColumn)
   if (cols) out.printTitleCols = cols
 
+  // 打印选项(OOXML <printOptions gridLines headings>);仅当明确为 true 才记(默认关,避免污染 dirty 判断)
+  if (ps.showGridLines === true) out.printGridLines = true
+  if (ps.showRowColHeaders === true) out.printHeadings = true
+
   return Object.keys(out).length ? out : undefined
 }
 
@@ -445,6 +449,7 @@ function toFont(f: any, theme: CssColor[]): Font {
     bold: !!f.bold,
     italic: !!f.italic,
     underline: !!f.underline,
+    underlineStyle: (f.underline === 'double' || f.underline === 'doubleAccounting') ? 'double' : undefined,
     strike: !!f.strike,
     color: resolveColor(f.color, theme) || '#000000',
   }

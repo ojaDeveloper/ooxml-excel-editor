@@ -5,6 +5,7 @@ async function loadReactSample(page: Page) {
   await page.goto('/react.html')
   await page.getByRole('button', { name: '加载示例' }).click()
   await expect(page.locator('canvas.rxl-canvas')).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('checkbox', { name: 'Ribbon' }).uncheck().catch(() => {}) // demo 默认开 Ribbon;本用例测扁平工具栏 → 切回扁平
   await page.waitForFunction(
     () => {
       const c = document.querySelector('canvas.rxl-canvas') as HTMLCanvasElement | null

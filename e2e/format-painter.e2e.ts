@@ -13,6 +13,7 @@ function run(label: string, url: string, canvasSel: string, toolbarSel: string, 
     await page.goto(url)
     await page.getByRole('button', { name: '加载示例' }).click()
     await expect(page.locator(canvasSel)).toBeVisible({ timeout: 20_000 })
+    await page.getByRole('checkbox', { name: 'Ribbon' }).uncheck().catch(() => {}) // demo 默认开 Ribbon;本用例测扁平工具栏 → 切回扁平
     await page.waitForFunction((h) => !!(window as any)[h]?.getWorkbook?.()?.sheets?.length, handle, { timeout: 20_000 })
     await page.locator('.edit-toggle').click()
 

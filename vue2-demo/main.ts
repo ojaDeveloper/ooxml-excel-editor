@@ -5,6 +5,7 @@
  */
 import Vue from 'vue2'
 import ExcelViewer from '../src/vue2/ExcelViewer'
+import { DEMO_RIBBON } from '../src/demo-shared/demo-ribbon'
 import '../src/vue2/excel-viewer.css'
 import '../src/demo-shared/demo-bar.css'
 
@@ -18,6 +19,8 @@ new Vue({
       fileName: '',
       dragOver: false,
       editMode: false,
+      ribbonMode: true,
+      ribbonCfg: DEMO_RIBBON,
       highlightReadOnly: false,
       cellImageFit: 'contain' as 'contain' | 'fill' | 'cover',
       lastEvent: '',
@@ -82,7 +85,6 @@ new Vue({
           { id: 'cell-to-float', kind: 'btn', label: '格→图', title: '内嵌图→浮动图', onClick: this.cellToFloat },
           { id: 'ins-row', kind: 'btn', label: '＋行', title: '选区上方插入行', onClick: this.insRow },
           { id: 'del-row', kind: 'btn', label: '－行', title: '删除选区行', onClick: this.delRow },
-          { id: 'paste-config', kind: 'btn', label: '⚙ 粘贴配置', title: '配置 Ctrl+V/右键粘贴行为(覆盖/合并/仅值、目标合并清除、列宽…)', onClick: () => this.v()?.openPasteConfigDialog() },
         )
       }
       arr.push(
@@ -311,6 +313,9 @@ new Vue({
           <label v-if="src || jsonItems" class="edit-toggle" title="开启编辑模式">
             <input type="checkbox" v-model="editMode" /> 编辑模式
           </label>
+          <label v-if="src || jsonItems" class="ribbon-toggle" title="WPS 式选项卡 Ribbon(工具板块)">
+            <input type="checkbox" v-model="ribbonMode" /> Ribbon
+          </label>
         </div>
         <div class="grow"></div>
         <!-- 隐藏测量行: 量每项实际宽度 -->
@@ -346,13 +351,16 @@ new Vue({
           :workbook="jsonItems"
           :file-name="fileName"
           :cell-image-fit="cellImageFit"
+          @update:cell-image-fit="cellImageFit = $event"
           :editable="editMode"
+          @update:editable="editMode = $event"
           :pivot-table="true"
           :conditional-format="true"
           :recalc="editMode"
           :editable-targets="editableTargetsApplied"
           :read-only-cell-style="highlightReadOnly"
           :toolbar="toolbarItems"
+          :ribbon="ribbonMode ? ribbonCfg : undefined"
           @rendered="onRendered"
           @error="onError"
           @cell-click="onCellClick"

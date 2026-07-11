@@ -128,3 +128,47 @@ function padNum(n: number, pad: number): string {
   const body = pad > 0 ? s.padStart(pad, '0') : s
   return n < 0 ? '-' + body : body
 }
+
+// ===== 序列对话框(WPS「序列」)引擎 =====
+
+/** 序列规格(WPS 序列对话框)。 */
+export interface SeriesSpec {
+  /** 等差 / 等比 / 日期。 */
+  type: 'linear' | 'growth' | 'date'
+  /** 步长值。 */
+  step: number
+  /** 终止值(可选;数值序列到达即截断)。 */
+  stop?: number
+  /** 日期单位(type='date' 时)。 */
+  dateUnit?: 'day' | 'weekday' | 'month' | 'year'
+}
+
+function addDateUnit(d: Date, unit: NonNullable<SeriesSpec['dateUnit']>, step: number): Date {
+  const r = new Date(d.getTime())
+  if (unit === 'day') r.setDate(r.getDate() + step)
+  else if (unit === 'month') r.setMonth(r.getMonth() + step)
+  else if (unit === 'year') r.setFullYear(r.getFullYear() + step)
+  else { // weekday:跳过周末
+    let n = Math.abs(step)
+    const dir = step < 0 ? -1 : 1
+    while (n > 0) { r.setDate(r.getDate() + dir); const wd = r.getDay(); if (wd !== 0 && wd !== 6) n-- }
+  }
+  return r
+}
+
+/** 从 start 生成 count 个**后续**序列值(不含 start 自身)。数值序列到 stop 截断。 */
+export function generateSeries(start: CellValue, count: number, spec: SeriesSpec): CellValue[] {
+  const out: CellValue[] = []
+  if (spec.type === 'date') {
+    let d = start instanceof Date ? new Date(start.getTime()) : new Date()
+    for (let i = 0; i < count; i++) { d = addDateUnit(d, spec.dateUnit || 'day', spec.step); out.push(new Date(d.getTime())) }
+    return out
+  }
+  let v = typeof start === 'number' ? start : 0
+  for (let i = 0; i < count; i++) {
+    v = spec.type === 'growth' ? v * spec.step : v + spec.step
+    if (spec.stop != null) { if (spec.step >= 0 && v > spec.stop) break; if (spec.step < 0 && v < spec.stop) break }
+    out.push(v)
+  }
+  return out
+}

@@ -42,8 +42,115 @@ export const TOOLBAR_ICONS: Record<string, string> = {
     '<rect x="3" y="4" width="14" height="14" rx="1.5"/><circle cx="8" cy="9" r="1.5"/>' +
     '<polyline points="3 16 7 12 11 16 14 13 17 16"/>' +
     '<path d="M19 19l2 2M19 21l2-2"/>',
+  // 图片(插入):山+太阳的图片框(WPS 图片)
+  image:
+    '<rect x="3" y="4" width="18" height="16" rx="1.5"/><circle cx="8.5" cy="9" r="1.5"/>' +
+    '<polyline points="4 18 9 12 13 16 16 13 20 17"/>',
   // 三点(更多)
   more: '<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>',
+  // —— 1.16.0 开始板块新工具 ——
+  // 粗体 B
+  bold: '<path d="M7 5h6a3.3 3.3 0 0 1 0 6.5H7z"/><path d="M7 11.5h7a3.3 3.3 0 0 1 0 6.5H7z"/>',
+  // 斜体 I
+  italic: '<line x1="10" y1="4" x2="19" y2="4"/><line x1="5" y1="20" x2="14" y2="20"/><line x1="15" y1="4" x2="9" y2="20"/>',
+  // 下划线 U
+  underline: '<path d="M7 4v6a5 5 0 0 0 10 0V4"/><line x1="5" y1="20" x2="19" y2="20"/>',
+  // 字体 A
+  font: '<path d="M4 18L9 5l5 13"/><line x1="5.6" y1="14" x2="12.4" y2="14"/><path d="M17 18h4"/>',
+  // 字号 A↕
+  'font-size': '<path d="M3 17L7 6l4 11"/><line x1="4.3" y1="13.5" x2="9.7" y2="13.5"/><path d="M17 8l3-3 3 3"/><path d="M17 16l3 3 3-3"/><line x1="20" y1="5" x2="20" y2="19"/>',
+  // 左对齐
+  'align-left': '<line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="10" x2="13" y2="10"/><line x1="4" y1="14" x2="17" y2="14"/><line x1="4" y1="18" x2="11" y2="18"/>',
+  // 居中对齐
+  'align-center': '<line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="10" x2="17" y2="10"/><line x1="5" y1="14" x2="19" y2="14"/><line x1="8" y1="18" x2="16" y2="18"/>',
+  // 右对齐
+  'align-right': '<line x1="4" y1="6" x2="20" y2="6"/><line x1="11" y1="10" x2="20" y2="10"/><line x1="7" y1="14" x2="20" y2="14"/><line x1="13" y1="18" x2="20" y2="18"/>',
+  // 垂直对齐(上下)
+  'align-middle': '<line x1="4" y1="12" x2="20" y2="12"/><path d="M9 8l3-4 3 4"/><path d="M9 16l3 4 3-4"/>',
+  // 合并单元格
+  merge: '<rect x="3" y="6" width="18" height="12" rx="1"/><line x1="12" y1="6" x2="12" y2="18" stroke-dasharray="2 2"/>',
+  // 框线(网格)
+  borders: '<rect x="3" y="3" width="18" height="18" rx="1"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="12" y1="3" x2="12" y2="21"/>',
+  // 增加缩进
+  'indent-inc': '<line x1="10" y1="6" x2="21" y2="6"/><line x1="10" y1="12" x2="21" y2="12"/><line x1="10" y1="18" x2="21" y2="18"/><path d="M3 9l4 3-4 3z" fill="currentColor" stroke="none"/>',
+  // 减少缩进
+  'indent-dec': '<line x1="10" y1="6" x2="21" y2="6"/><line x1="10" y1="12" x2="21" y2="12"/><line x1="10" y1="18" x2="21" y2="18"/><path d="M7 9l-4 3 4 3z" fill="currentColor" stroke="none"/>',
+  // 单元格(行列增删)
+  cells: '<rect x="3" y="4" width="18" height="16" rx="1"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/>',
+  // 增大字号 A▲
+  'font-grow': '<path d="M3 17L7 7l4 10"/><line x1="4.3" y1="13.5" x2="9.7" y2="13.5"/><path d="M15 11l3-3 3 3"/><line x1="18" y1="8" x2="18" y2="17"/>',
+  // 减小字号 A▼
+  'font-shrink': '<path d="M3 17L7 7l4 10"/><line x1="4.3" y1="13.5" x2="9.7" y2="13.5"/><path d="M15 14l3 3 3-3"/><line x1="18" y1="8" x2="18" y2="17"/>',
+  // 删除线 S̶
+  strike: '<path d="M16 7a4 3 0 0 0-4-2c-2 0-4 1-4 3 0 1.5 1.5 2 4 2.5"/><path d="M8 16a4 3 0 0 0 4 2c2.5 0 4-1.2 4-3"/><line x1="4" y1="12" x2="20" y2="12"/>',
+  // 填充色(油漆桶)
+  'fill-color': '<path d="M4 12l7-7 7 7-6.5 6.5a1.5 1.5 0 0 1-2 0z"/><path d="M4 12l-1 4 4-1"/><path d="M18.5 15c1 1.3 1.7 2.2 1.7 3a1.7 1.7 0 0 1-3.4 0c0-.8.7-1.7 1.7-3z"/>',
+  // 字体颜色(A + 色条)
+  'font-color': '<path d="M4 15L8 6l4 9"/><line x1="5.4" y1="12" x2="10.6" y2="12"/><rect x="3" y="19" width="14" height="3" rx="1" fill="currentColor" stroke="none"/>',
+  // 垂直对齐:上
+  'align-top': '<line x1="4" y1="4" x2="20" y2="4"/><line x1="7" y1="8" x2="17" y2="8"/><line x1="7" y1="12" x2="13" y2="12"/>',
+  // 垂直对齐:中
+  'align-vmiddle': '<line x1="4" y1="12" x2="20" y2="12"/><line x1="7" y1="7" x2="17" y2="7"/><line x1="7" y1="17" x2="13" y2="17"/>',
+  // 垂直对齐:下
+  'align-bottom': '<line x1="4" y1="20" x2="20" y2="20"/><line x1="7" y1="16" x2="17" y2="16"/><line x1="7" y1="12" x2="13" y2="12"/>',
+  // 百分比 %
+  percent: '<circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/><line x1="6" y1="18" x2="18" y2="6"/>',
+  // 千分位(逗号样式)
+  comma: '<path d="M7 13c1.6 0 2.6-1.1 2.6-2.6S8.4 8 7 8"/><path d="M13 13c1.6 0 2.6-1.1 2.6-2.6S14.4 8 13 8"/><path d="M7 13c0 1.5-.7 2.4-1.7 3M13 13c0 1.5-.7 2.4-1.7 3"/>',
+  // 求和 Σ
+  autosum: '<path d="M17 5H7l6 7-6 7h10"/>',
+  // 粘贴(剪贴板)
+  paste: '<rect x="6" y="4" width="12" height="17" rx="1.5"/><rect x="9" y="2.5" width="6" height="3.2" rx="1"/><line x1="9" y1="11" x2="15" y2="11"/><line x1="9" y1="14" x2="15" y2="14"/><line x1="9" y1="17" x2="13" y2="17"/>',
+  // 剪切(剪刀)
+  cut: '<circle cx="6" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><line x1="8" y1="7.4" x2="20" y2="16"/><line x1="8" y1="16.6" x2="20" y2="8"/>',
+  // 清除格式(橡皮)
+  'clear-format': '<path d="M9 20l-5-5a1.5 1.5 0 0 1 0-2l7-7a1.5 1.5 0 0 1 2 0l4 4a1.5 1.5 0 0 1 0 2l-8 8z"/><line x1="9" y1="20" x2="20" y2="20"/><line x1="7" y1="11" x2="14" y2="18"/>',
+  // 货币 ¥
+  currency: '<path d="M7 5l5 6 5-6"/><line x1="12" y1="11" x2="12" y2="20"/><line x1="8" y1="13.5" x2="16" y2="13.5"/><line x1="8" y1="16.5" x2="16" y2="16.5"/>',
+  // 增加小数位 .00↑
+  'decimal-inc': '<circle cx="4" cy="18" r="1.2" fill="currentColor" stroke="none"/><line x1="8" y1="20" x2="8" y2="12"/><path d="M6 14l2-2 2 2"/><circle cx="14" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="19" cy="18" r="1.2" fill="currentColor" stroke="none"/>',
+  // 减少小数位 .0↓
+  'decimal-dec': '<circle cx="4" cy="18" r="1.2" fill="currentColor" stroke="none"/><line x1="8" y1="12" x2="8" y2="20"/><path d="M6 18l2 2 2-2"/><circle cx="14" cy="18" r="1.2" fill="currentColor" stroke="none"/>',
+  // 批注(对话气泡)
+  comment: '<path d="M4 5h16v11H10l-4 4v-4H4z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="12.5" x2="13" y2="12.5"/>',
+  // 填充(向下箭头 + 底条)
+  fill: '<line x1="12" y1="3" x2="12" y2="13"/><path d="M8 9l4 4 4-4"/><rect x="4" y="17" width="16" height="3" rx="1"/>',
+  // 快速填充(闪电)
+  'flash-fill': '<path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/>',
+  // 单元格样式(格 + 样式点)
+  'cell-styles': '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M7 9h7M7 13h4"/><circle cx="16.5" cy="14" r="2.2"/>',
+  // 表格样式(隔行表)
+  'table-styles': '<rect x="3" y="4" width="18" height="16" rx="1"/><rect x="3" y="4" width="18" height="4" fill="currentColor" stroke="none" opacity="0.85"/><rect x="3" y="12" width="18" height="4" fill="currentColor" stroke="none" opacity="0.2"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/>',
+  // 转换(双向箭头)
+  convert: '<path d="M4 8h13"/><path d="M14 5l3 3-3 3"/><path d="M20 16H7"/><path d="M10 13l-3 3 3 3"/>',
+  // 打印预览(纸 + 放大镜)
+  'print-preview': '<path d="M5 3h9l4 4v6" fill="none"/><path d="M14 3v4h4"/><path d="M5 3v18h6"/><circle cx="16" cy="17" r="3.2"/><line x1="18.4" y1="19.4" x2="21" y2="22"/>',
+  // 页面设置(纸 + 页边距框)
+  'page-setup': '<rect x="5" y="3" width="14" height="18" rx="1"/><rect x="8" y="6.5" width="8" height="11" stroke-dasharray="2 2"/>',
+  // 页边距(纸 + 内框 + 四向边距箭头)
+  'page-margins': '<rect x="4" y="3" width="16" height="18" rx="1"/><rect x="8" y="7" width="8" height="10" stroke-dasharray="2 2"/><path d="M12 3v4M12 17v4M4 12h4M16 12h4"/>',
+  // 纸张方向(横向纸 + 旋转箭头)
+  'page-orientation': '<rect x="3" y="7" width="13" height="10" rx="1"/><path d="M18.5 8.5a4 4 0 0 1 1.5 3.5"/><path d="M20.5 9l-.5 3-2.5-1"/>',
+  // 纸张大小(纸 + 折角)
+  'paper-size': '<path d="M6 3h8l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/>',
+  // 打印缩放(纸 + 内外向箭头)
+  'print-scale': '<rect x="5" y="4" width="14" height="16" rx="1"/><path d="M8 9l2 2-2 2M16 9l-2 2 2 2"/><path d="M10 11h4"/>',
+  // 打印标题(表格 + 顶行左列加重)
+  'print-titles': '<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 9h16" stroke-width="2"/><path d="M9 4v16" stroke-width="2"/>',
+  // 打印网格线(满格网格)
+  'print-gridlines': '<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M9 4v16M15 4v16M3 9.3h18M3 14.6h18"/>',
+  // 打印行号列标(表格 + 顶行/左列浅色底=行列头)
+  'print-headings': '<rect x="3" y="4" width="18" height="16" rx="1" fill="none"/><rect x="3" y="4" width="18" height="3.6" fill="currentColor" opacity="0.22" stroke="none"/><rect x="3" y="4" width="4" height="16" fill="currentColor" opacity="0.22" stroke="none"/><path d="M7 4v16M3 7.6h18"/>',
+  // 打印区域(虚线框 + 十字)
+  'print-area': '<rect x="3" y="5" width="18" height="14" rx="1" stroke-dasharray="3 2"/><path d="M9 12h6M12 9v6"/>',
+  // 分页符(左右页边 + 中间断线)
+  'page-breaks': '<line x1="3" y1="4" x2="3" y2="20"/><line x1="21" y1="4" x2="21" y2="20"/><line x1="7" y1="12" x2="17" y2="12" stroke-dasharray="2.5 2"/>',
+  // 背景/水印(带斜纹的页 + 图片角)
+  background: '<rect x="3" y="4" width="18" height="16" rx="1"/><circle cx="8" cy="9" r="1.5"/><path d="M4 17l4-4 3 3 4-4 5 5"/>',
+  // 齿轮(设置)
+  settings:
+    '<circle cx="12" cy="12" r="3"/>' +
+    '<path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
   // 下拉小箭头
   caret: '<path d="M6 9l6 6 6-6"/>',
 }

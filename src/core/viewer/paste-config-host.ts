@@ -9,8 +9,8 @@ export interface PasteConfigDialogOptions {
   onSubmit: (cfg: PasteBehavior) => void
 }
 
-/** 每项:key + 中文标签 + 说明 + 选项[值,文案] */
-const FIELDS: Array<{ key: keyof PasteBehavior; label: string; hint: string; opts: Array<[string, string]> }> = [
+/** 每项:key + 中文标签 + 说明 + 选项[值,文案]。导出供统一设置面板的「粘贴」tab 复用(UI 1:1)。 */
+export const PASTE_BEHAVIOR_FIELDS: Array<{ key: keyof PasteBehavior; label: string; hint: string; opts: Array<[string, string]> }> = [
   { key: 'cellStyle', label: '字体/对齐/换行/边框/数字格式', hint: '覆盖=只留源;合并=源没写的留目标;不粘=保留目标', opts: [['overwrite', '覆盖'], ['merge', '合并'], ['skip', '不粘(留目标)']] },
   { key: 'fill', label: '填充底色', hint: '覆盖=源没写则无填充;合并=源没写则留目标底色;不粘=保留目标', opts: [['overwrite', '覆盖'], ['merge', '合并'], ['skip', '不粘(留目标)']] },
   { key: 'rowHeight', label: '行高', hint: '逐行,只影响被粘的行', opts: [['source', '搬源'], ['keep', '不动']] },
@@ -38,7 +38,7 @@ export class PasteConfigDialogHost {
     const card = document.createElement('div')
     card.style.cssText = "width:460px;max-width:94vw;max-height:90vh;overflow:auto;background:#fff;border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.25);font:13px/1.5 -apple-system,'Segoe UI','Microsoft YaHei',sans-serif;color:#1f2329;"
 
-    const fieldRow = (f: (typeof FIELDS)[number]) => {
+    const fieldRow = (f: (typeof PASTE_BEHAVIOR_FIELDS)[number]) => {
       const cur1 = String(cur[f.key])
       const options = f.opts.map(([v, t]) => `<option value="${v}"${v === cur1 ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')
       return [
@@ -58,7 +58,7 @@ export class PasteConfigDialogHost {
       '<button data-preset-values style="flex:1;height:30px;border:1px solid #d0d5dd;border-radius:5px;background:#f5f7fa;cursor:pointer">仅值(保留目标)</button>',
       '</div>',
       '<div style="color:#98a2b3;font-size:12px;margin-bottom:4px">逐项自由定制(列宽默认「仅首行搬源」:粘到首行=新表头取源宽,粘到中间=不动上方表头)。</div>',
-      FIELDS.map(fieldRow).join(''),
+      PASTE_BEHAVIOR_FIELDS.map(fieldRow).join(''),
       '</div>',
       '<div style="display:flex;gap:8px;justify-content:flex-end;padding:12px 16px;background:#fafbfc;border-top:1px solid #eef0f2;position:sticky;bottom:0">',
       '<button data-reset style="height:30px;padding:0 12px;border:1px solid #d0d5dd;border-radius:5px;background:#fff;cursor:pointer">恢复默认</button>',

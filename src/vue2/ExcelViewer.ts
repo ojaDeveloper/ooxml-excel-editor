@@ -38,6 +38,10 @@ import {
 import type { ExportConfig } from '@/components/export-types'
 import type { ResolvedToolbarItem } from '@/components/toolbar-types'
 import { TOOLBAR_ICONS, svgWrap } from '@/components/toolbar-icons'
+import { resolveRibbon, isRibbonMode, isSeparatorId, isRowBreakId, sectionGroups, segmentGroupItems, TOOL_CATALOG, TOOL_CATALOG_BY_ID, type RibbonConfig, type ToolSection, type RibbonUserState, type ResolvedRibbonGroup } from '@/components/ribbon-types'
+import { loadRibbonState, saveRibbonState, clearRibbonState, RIBBON_STORAGE_PREFIX } from '@/components/ribbon-persist'
+import { SettingsDialogHost } from '@/components/settings-dialog-host'
+import { buildStyleTool } from '@/components/toolbar-builtins'
 import type {
   ContextMenuTransform,
   ExcelPlugin,
@@ -73,6 +77,7 @@ import { ViewerController, type FindState, type TooltipState } from '@/core/view
 import { colIndexToLetters } from '@/core/layout/grid-metrics'
 import { getCellValue, getCellText, getSheetData, getRangeData, sheetToJSON, type ReadOptions } from '@/core/model/data-access'
 import { useExcelDocumentVue2 } from './use-excel-document'
+import { estimateWorkbookBytes, readHeapUsed, formatBytes } from '@/core/model/size-estimate'
 import './excel-viewer.css'
 
 /** 字符串 ref 工厂 — render 时挂 string ref (`{ ref: slot.refName }`), Vue 把 DOM 放进 vm.$refs.
@@ -113,6 +118,10 @@ export default defineComponent({
     openLinks: { type: Boolean, default: true },
     plugins: { type: Array as PropType<ExcelPlugin[]>, default: () => [] },
     toolbar: { type: [Boolean, Array] as PropType<boolean | Array<string | ToolbarItem>>, default: true },
+    /** WPS 式选项卡 Ribbon(工具板块,跟 Vue3/React 同 API):给 RibbonConfig 启用多选项卡;不给走 legacy toolbar */
+    ribbon: { type: Object as PropType<RibbonConfig>, default: undefined },
+    /** Ribbon 板块布局持久化 key(localStorage);缺省用内置 key;传 null 关闭;仅启用 ribbon 时有意义。跟 Vue3/React 同 API。 */
+    ribbonPersistKey: { type: String as PropType<string | null>, default: undefined },
     editable: { type: Boolean, default: false },
     /** 透视表功能开关:默认 false 关闭。开启后(还需 editable)工具栏入口/API/导出回注真实 OOXML 零件才生效 */
     pivotTable: { type: Boolean, default: false },
@@ -153,6 +162,13 @@ export default defineComponent({
 
     // ---- 数据加载 + workbook 状态 ----
     const { loading, error, workbook, load, loadModel, progress, sourceBuffer } = useExcelDocumentVue2()
+
+    // ---- 标题栏信息:源文件大小(精确)/ 数据体积估算(确定性)/ JS 堆增量(Chromium 粗略)----
+    const fileSize = computed(() => sourceBuffer.value?.byteLength ?? null)
+    const dataBytes = computed(() => (workbook.value ? estimateWorkbookBytes(workbook.value) : null))
+    const heapBytes = ref<number | null>(null)
+    let heapBefore: number | null = readHeapUsed()
+    watch(loading, (on) => { if (on) heapBefore = readHeapUsed() ?? heapBefore })
     const activeSheet = ref(0)
     const zoom = ref(1)
     const renderTick = ref(0)
@@ -246,8 +262,13 @@ export default defineComponent({
       if (props.transformModel) m = props.transformModel(m) ?? m
       return m
     }
+    // 设置面板可在运行时覆盖 editable(null=跟随 prop);父组件更新 prop 时清覆盖,让 prop 重新做主
+    const editableOverride = ref<boolean | null>(null)
+    watch(() => props.editable, () => { editableOverride.value = null })
+    const cellImageFitOverride = ref<'fill' | 'contain' | 'cover' | null>(null)
+    watch(() => props.cellImageFit, () => { cellImageFitOverride.value = null })
     const effectiveEditConfig = computed<EditConfig>(() => ({
-      editable: props.editable,
+      editable: editableOverride.value ?? props.editable,
       pivotTable: props.pivotTable,
       conditionalFormat: props.conditionalFormat,
       cellReadOnly: props.cellReadOnly,
@@ -475,6 +496,8 @@ export default defineComponent({
       await nextTick()
       await new Promise<void>((r) => requestAnimationFrame(() => r()))
       rebuildRenderer()
+      const after = readHeapUsed()
+      heapBytes.value = after != null && heapBefore != null ? Math.max(0, after - heapBefore) : null
       fire('rendered' as never, wb)
     })
     watch(activeSheet, async (idx, oldIdx) => {
@@ -492,6 +515,7 @@ export default defineComponent({
     onBeforeUnmount(() => {
       resizeObserver?.disconnect()
       controllerRef.value?.dispose()
+      settingsHost.dispose()
       pluginOverlayHost?.dispose()
       pluginCleanups.forEach((fn) => fn())
       if (workbook.value) revokeImages(workbook.value)
@@ -595,6 +619,7 @@ export default defineComponent({
     const exportPdf = (opts?: PdfExportOptions) => chain(opts, (o) => controllerRef.value!.exportPdf(o))
     const downloadPdf = (opts?: PdfExportOptions) => chain(opts, (o) => controllerRef.value!.downloadPdf(o))
     const print = (opts?: PrintOptions) => chain(opts, (o) => controllerRef.value!.print(o))
+    const openPrintPreview = (opts?: PrintOptions) => controllerRef.value ? controllerRef.value.openPrintPreview(opts) : Promise.resolve(false)
     async function onExportPdf() { try { await downloadPdf() } catch (e) { reportError(e) } }
     /** 把 ExportDialog 配置映射成各导出方法的入参并执行 (跟 Vue 3 SFC 同语义) */
     async function onDialogExport(cfg: ExportConfig) {
@@ -669,6 +694,50 @@ export default defineComponent({
       openConditionalFormatDialog: () => controllerRef.value?.openConditionalFormatDialog() ?? false,
       setSelectionNumberFormat: (code: string) => controllerRef.value?.setSelectionNumberFormat(code) ?? false,
       openNumberFormatDialog: () => controllerRef.value?.openNumberFormatDialog() ?? false,
+      // WPS 工具栏样式/编辑便利 (1.16.0)
+      getSelectionFontState: () => controllerRef.value?.getSelectionFontState() ?? { bold: false, italic: false, underline: false },
+      getSelectionAlignState: () => controllerRef.value?.getSelectionAlignState() ?? {},
+      toggleSelectionFont: (prop: 'bold' | 'italic' | 'underline' | 'strike') => controllerRef.value?.toggleSelectionFont(prop) ?? false,
+      setSelectionUnderline: (style: 'none' | 'single' | 'double') => controllerRef.value?.setSelectionUnderline(style) ?? false,
+      setSelectionFontName: (name: string) => controllerRef.value?.setSelectionFontName(name) ?? false,
+      setSelectionFontSize: (size: number) => controllerRef.value?.setSelectionFontSize(size) ?? false,
+      adjustSelectionFontSize: (d: number) => controllerRef.value?.adjustSelectionFontSize(d) ?? false,
+      setSelectionHAlign: (h: any) => controllerRef.value?.setSelectionHAlign(h) ?? false,
+      setSelectionVAlign: (v: any) => controllerRef.value?.setSelectionVAlign(v) ?? false,
+      setSelectionBorders: (kind: any, color?: string) => controllerRef.value?.setSelectionBorders(kind, color) ?? false,
+      mergeCenterSelection: () => controllerRef.value?.mergeCenterSelection() ?? false,
+      clearSelectionCells: (mode: any) => controllerRef.value?.clearSelectionCells(mode) ?? false,
+      freezePanes: (mode: any) => controllerRef.value?.freezePanes(mode) ?? false,
+      getFreezeState: () => controllerRef.value?.getFreezeState() ?? { frozenRows: 0, frozenCols: 0 },
+      sortByKeys: (keys: any) => controllerRef.value?.sortByKeys(keys) ?? false,
+      openSortDialog: () => controllerRef.value?.openSortDialog() ?? false,
+      setSelectionRowsHidden: (h: boolean) => controllerRef.value?.setSelectionRowsHidden(h) ?? false,
+      setSelectionColsHidden: (h: boolean) => controllerRef.value?.setSelectionColsHidden(h) ?? false,
+      autoFitSelection: (axis: 'row' | 'col') => controllerRef.value?.autoFitSelection(axis) ?? false,
+      adjustSelectionIndent: (d: number) => controllerRef.value?.adjustSelectionIndent(d) ?? false,
+      adjustSelectionDecimals: (d: number) => controllerRef.value?.adjustSelectionDecimals(d) ?? false,
+      applySelectionStyle: (patch: any) => controllerRef.value?.applySelectionStyle(patch) ?? false,
+      applyTableStyle: (preset?: string) => controllerRef.value?.applyTableStyle(preset) ?? false,
+      fillSelection: (dir: 'down' | 'right' | 'up' | 'left', mode?: 'all' | 'values' | 'formats') => controllerRef.value?.fillSelection(dir, mode) ?? false,
+      fillSeries: (spec: any) => controllerRef.value?.fillSeries(spec) ?? false,
+      openFillSeriesDialog: () => controllerRef.value?.openFillSeriesDialog() ?? false,
+      flashFill: () => controllerRef.value?.flashFill() ?? false,
+      convertSelection: (mode: 'text-to-number' | 'number-to-text') => controllerRef.value?.convertSelection(mode) ?? false,
+      autoSumSelection: (fn?: 'sum' | 'average' | 'count' | 'max' | 'min') => controllerRef.value?.autoSumSelection(fn) ?? false,
+      cutSelection: () => controllerRef.value?.cutSelection() ?? Promise.resolve(false),
+      clearSelectionFormat: () => controllerRef.value?.clearSelectionFormat() ?? false,
+      getPageSetup: () => controllerRef.value?.getPageSetup() ?? {},
+      setPageSetup: (ps: any) => controllerRef.value?.setPageSetup(ps) ?? false,
+      setPageBreaks: (rows: number[], cols: number[]) => controllerRef.value?.setPageBreaks(rows, cols) ?? false,
+      setPrintAreaFromSelection: () => controllerRef.value?.setPrintAreaFromSelection() ?? false,
+      togglePageBreakAt: (kind: 'row' | 'col') => controllerRef.value?.togglePageBreakAt(kind) ?? false,
+      clearPageBreaks: () => controllerRef.value?.clearPageBreaks() ?? false,
+      openPageSetupDialog: () => controllerRef.value?.openPageSetupDialog() ?? false,
+      getBackground: () => controllerRef.value?.getBackground(),
+      getWatermark: () => controllerRef.value?.getWatermark(),
+      setBackground: (bg: any) => controllerRef.value?.setBackground(bg) ?? false,
+      setWatermark: (wm: any) => controllerRef.value?.setWatermark(wm) ?? false,
+      openBackgroundDialog: () => controllerRef.value?.openBackgroundDialog() ?? false,
       startFormatPainter: (sticky?: boolean) => controllerRef.value?.startFormatPainter(sticky) ?? false,
       isFormatPainterArmed: () => controllerRef.value?.isFormatPainterArmed() ?? false,
       cancelFormatPainter: () => controllerRef.value?.cancelFormatPainter(),
@@ -693,11 +762,21 @@ export default defineComponent({
       setPasteBehavior: (cfg: Partial<PasteBehavior> | null) => controllerRef.value?.setPasteBehavior(cfg),
       openPasteConfigDialog: () => controllerRef.value?.openPasteConfigDialog() ?? false,
       pasteImageBlob: (blob: Blob, at?: { row: number; col: number }) => controllerRef.value?.pasteImageBlob(blob, at) ?? Promise.resolve(false),
+      getImageInsertMode: () => controllerRef.value?.getImageInsertMode() ?? 'float',
+      setImageInsertMode: (m: 'float' | 'cell') => controllerRef.value?.setImageInsertMode(m),
+      insertImageBlob: (blob: Blob, mode?: 'float' | 'cell', at?: { row: number; col: number }) => controllerRef.value?.insertImageBlob(blob, mode, at) ?? Promise.resolve(false),
+      openImagePicker: (mode?: 'float' | 'cell', opts?: { multiple?: boolean }) => controllerRef.value?.openImagePicker(mode, opts) ?? false,
       getImages: () => controllerRef.value?.getImages() ?? [],
       addImage: (a: any) => controllerRef.value?.addImage(a) ?? -1,
       removeImage: (i: number) => controllerRef.value?.removeImage(i) ?? false,
       moveImage: (i: number, dx: number, dy: number) => controllerRef.value?.moveImage(i, dx, dy) ?? false,
       resizeImage: (i: number, w: number, h: number) => controllerRef.value?.resizeImage(i, w, h) ?? false,
+      resetImageSize: (i: number) => controllerRef.value?.resetImageSize(i) ?? Promise.resolve(false),
+      setImageRotation: (i: number, deg: number) => controllerRef.value?.setImageRotation(i, deg) ?? false,
+      rotateImage: (i: number, d: number) => controllerRef.value?.rotateImage(i, d) ?? false,
+      setImageCrop: (i: number, crop: { l: number; t: number; r: number; b: number } | undefined) => controllerRef.value?.setImageCrop(i, crop) ?? false,
+      enterImageCrop: (i: number) => controllerRef.value?.enterImageCrop(i) ?? false,
+      exitImageCrop: () => controllerRef.value?.exitImageCrop(),
       getCellEditString: () => controllerRef.value?.getCellEditString() ?? '',
       canEditActiveCell: () => controllerRef.value?.canEditActiveCell() ?? false,
       commitActiveCellValue: (value: string, move?: 'down') => controllerRef.value?.commitActiveCellValue(value, move) ?? false,
@@ -737,7 +816,7 @@ export default defineComponent({
       getVirtualExtent: () => controllerRef.value?.getVirtualExtent() ?? { rows: 0, cols: 0 },
       isDirty: () => controllerRef.value?.isDirty() ?? false,
       resetToOriginal: () => controllerRef.value?.resetToOriginal() ?? false,
-      exportImage, downloadImage, exportPdf, downloadPdf, print,
+      exportImage, downloadImage, exportPdf, downloadPdf, print, openPrintPreview,
       exportXlsx: (opts?: any) => controllerRef.value!.exportXlsx(opts),
       downloadXlsx: (opts?: any) => controllerRef.value!.downloadXlsx(opts),
       exportJson: (opts?: any) => controllerRef.value?.exportJson(opts) ?? '{}',
@@ -788,6 +867,9 @@ export default defineComponent({
     function builtinTool(id: string): ResolvedToolbarItem | null {
       const controller = controllerRef.value
       const sheet = workbook.value?.sheets[activeSheet.value]
+      // 1.16.0:样式类工具委托给中性构造器,三壳共用
+      const styled = buildStyleTool(id, { controller, editable: !!props.editable, hasSelection: !!selection.value })
+      if (styled) return styled
       switch (id) {
         case 'find':
           return bi({ id, iconSvg: I('find'), label: '查找', title: '查找 (Ctrl+F)', active: findOpen.value, onClick: () => (findOpen.value ? closeFind() : openFind()) })
@@ -806,6 +888,8 @@ export default defineComponent({
             items: [
               bi({ id: 'sort-asc', label: '升序 (A → Z / 小 → 大)', active: !!(active && sortState?.col === active.col && sortState.dir === 'asc'), disabled, onClick: () => controller?.sortActiveColumn('asc') }),
               bi({ id: 'sort-desc', label: '降序 (Z → A / 大 → 小)', active: !!(active && sortState?.col === active.col && sortState.dir === 'desc'), disabled, onClick: () => controller?.sortActiveColumn('desc') }),
+              bi({ id: 'sort-custom-sep', type: 'separator' }),
+              bi({ id: 'sort-custom', label: '自定义排序…', title: '多关键字排序', onClick: () => controller?.openSortDialog() }),
             ],
           })
         }
@@ -889,41 +973,121 @@ export default defineComponent({
       if (it.items?.length) out.items = it.items.map((c: any) => resolveItem(c, kind))
       return out
     }
-    const resolvedToolbar = computed<ResolvedToolbarItem[]>(() => {
-      void selVersion.value; void findVersion.value; void filterVersion.value
-      if (props.toolbar === false) return []
-      const entries: Array<string | any> = Array.isArray(props.toolbar) ? props.toolbar : ['find', 'filter', 'sort']
+    // ---- Ribbon 布局(1:1 跟 Vue 3 SFC resolveRibbon / toolsForActive) ----
+    function resolveToolsForIds(ids: string[], customItems: Record<string, any>): ResolvedToolbarItem[] {
       const out: ResolvedToolbarItem[] = []
-      for (const e of entries) {
-        if (typeof e === 'string') {
-          if (e === 'separator' || e === '|') out.push({ id: 'sep-' + out.length, type: 'separator', kind: 'builtin' })
-          else { const b = builtinTool(e); if (b) out.push(b) }
-        } else {
-          out.push(resolveItem(e, 'custom'))
-        }
+      for (const id of ids) {
+        if (isRowBreakId(id)) out.push({ id: 'br-' + out.length, type: 'rowbreak', kind: 'builtin' })
+        else if (isSeparatorId(id)) out.push({ id: 'sep-' + out.length, type: 'separator', kind: 'builtin' })
+        else if (customItems[id]) out.push(resolveItem(customItems[id], 'custom'))
+        else { const b = builtinTool(id); if (b) { b.size = b.size ?? TOOL_CATALOG_BY_ID[id]?.size ?? 'small'; out.push(b) } }
       }
+      return out
+    }
+    const ribbonModeActive = computed(() => isRibbonMode(props.ribbon, props.toolbar))
+    const effectivePersistKey = computed(() => (props.ribbonPersistKey === null ? null : props.ribbonPersistKey || RIBBON_STORAGE_PREFIX))
+    const ribbonUserState = ref<RibbonUserState | null>(effectivePersistKey.value ? loadRibbonState(effectivePersistKey.value) : null)
+    const ribbonLayout = computed(() => resolveRibbon({
+      ribbon: props.ribbon,
+      toolbar: props.toolbar,
+      userState: ribbonModeActive.value && effectivePersistKey.value ? ribbonUserState.value : null,
+    }))
+    const activeSectionId = ref('')
+    const settingsHost = new SettingsDialogHost()
+    function openSettings() {
+      const l = ribbonLayout.value
+      settingsHost.show({
+        sections: l.sections ?? [],
+        activeSectionId: activeSectionId.value,
+        catalog: TOOL_CATALOG,
+        zoom: zoom.value,
+        editable: editableOverride.value ?? !!props.editable,
+        cellImageFit: cellImageFitOverride.value ?? props.cellImageFit ?? 'fill',
+        pasteBehavior: controllerRef.value?.getPasteBehavior() ?? DEFAULT_PASTE_BEHAVIOR,
+        onRibbonChange: (sections: ToolSection[], activeId: string) => {
+          const us: RibbonUserState = { v: 1, sections, activeSectionId: activeId }
+          ribbonUserState.value = us
+          if (effectivePersistKey.value) saveRibbonState(effectivePersistKey.value, us)
+          activeSectionId.value = activeId
+        },
+        onRuntimeChange: (patch: { zoom?: number; editable?: boolean; cellImageFit?: 'fill' | 'contain' | 'cover'; pasteBehavior?: PasteBehavior }) => {
+          if (patch.zoom != null) zoom.value = patch.zoom
+          if (patch.editable != null) { editableOverride.value = patch.editable; emit('update:editable', patch.editable) }
+          if (patch.cellImageFit != null) { cellImageFitOverride.value = patch.cellImageFit; controllerRef.value?.setCellImageFit(patch.cellImageFit); emit('update:cellImageFit', patch.cellImageFit) }
+          if (patch.pasteBehavior != null) controllerRef.value?.setPasteBehavior(patch.pasteBehavior)
+        },
+        onReset: () => {
+          if (effectivePersistKey.value) clearRibbonState(effectivePersistKey.value)
+          ribbonUserState.value = null
+          activeSectionId.value = resolveRibbon({ ribbon: props.ribbon, toolbar: props.toolbar, userState: null }).activeSectionId
+        },
+      })
+    }
+    watch(ribbonLayout, (l) => {
+      if (!l.sections) return
+      if (!l.sections.some((s) => s.id === activeSectionId.value)) activeSectionId.value = l.activeSectionId
+    }, { immediate: true })
+    const toolsForActive = computed<ResolvedToolbarItem[]>(() => {
+      void selVersion.value; void findVersion.value; void filterVersion.value
+      const l = ribbonLayout.value
+      if (!l.sections) return []
+      const sec = l.sections.find((s) => s.id === activeSectionId.value) ?? l.sections[0]
+      const ids = sectionGroups(sec).flatMap((g) => g.tools)
+      const out = resolveToolsForIds(ids, l.customItems)
       for (const p of normalizedPlugins.value) {
         for (const it of p.toolbar ?? []) out.push(resolveItem(it, 'plugin'))
       }
       return out
     })
-    const showActionBar = computed(() => props.toolbar !== false && resolvedToolbar.value.length > 0)
+    // WPS 分组:每个命名组解析成 items,插件项追加到最后一组
+    const groupsForActive = computed<ResolvedRibbonGroup[]>(() => {
+      void selVersion.value; void findVersion.value; void filterVersion.value
+      const l = ribbonLayout.value
+      if (!l.sections) return []
+      const sec = l.sections.find((s) => s.id === activeSectionId.value) ?? l.sections[0]
+      const groups = sectionGroups(sec).map((g) => ({ id: g.id, name: g.name, items: resolveToolsForIds(g.tools, l.customItems) }))
+      const pluginItems: ResolvedToolbarItem[] = []
+      for (const p of normalizedPlugins.value) for (const it of p.toolbar ?? []) pluginItems.push(resolveItem(it, 'plugin'))
+      if (pluginItems.length) {
+        if (groups.length) groups[groups.length - 1].items.push(...pluginItems)
+        else groups.push({ id: 'plugins', name: '', items: pluginItems })
+      }
+      return groups
+    })
+    const resolvedToolbar = toolsForActive
+    const showActionBar = computed(() => !!ribbonLayout.value.sections && toolsForActive.value.length > 0)
 
     /** 公共下拉菜单渲染 (用于 header 导出 + action toolbar 各下拉) */
     function renderToolbarMenu(items: ResolvedToolbarItem[], onPick: (it: ResolvedToolbarItem) => void, menuClass = 'ov-tb-menu'): VNode {
       return h('div', { class: menuClass, attrs: { 'data-tb-menu': 'true' } },
         items.map((it) => it.type === 'separator'
           ? h('div', { key: it.id, class: 'sep' })
+          : it.input
+          ? h('input', {
+              key: it.id,
+              class: 'mi-input',
+              attrs: { placeholder: it.input.placeholder },
+              domProps: { value: it.input.value || '' },
+              on: {
+                click: (e: Event) => e.stopPropagation(),
+                keydown: (e: KeyboardEvent) => { if (e.key === 'Enter') { it.input!.onCommit((e.target as HTMLInputElement).value); onPick(it) } },
+              },
+            })
           : h('button', {
               key: it.id,
               class: { mi: true, active: !!it.active },
               attrs: { disabled: !!it.disabled, title: it.title },
-              on: { click: (e: Event) => { e.stopPropagation(); if (!it.disabled) onPick(it) } },
+              on: {
+                click: (e: Event) => { e.stopPropagation(); if (!it.disabled) onPick(it) },
+                mouseenter: () => { if (!it.disabled) it.onHover?.() },
+                mouseleave: () => it.onHoverEnd?.(),
+              },
             }, [
-              it.iconSvg ? h('span', { class: 'ic', domProps: { innerHTML: svgWrap(it.iconSvg) } })
+              it.swatch ? h('span', { class: 'sw', style: { background: it.swatch } })
+                : it.iconSvg ? h('span', { class: 'ic', domProps: { innerHTML: svgWrap(it.iconSvg) } })
                 : it.icon ? h('span', { class: 'ic-e' }, it.icon)
                 : null,
-              h('span', { class: 'lb' }, it.label || it.id),
+              it.label ? h('span', { class: 'lb' }, it.label) : null,
             ]),
         ),
       )
@@ -950,7 +1114,12 @@ export default defineComponent({
           fname || '未命名工作簿',
           tname ? h('span', { class: 'tpl' }, ' · 模板: ' + tname) : null,
         ]),
-        h('span', { class: 'meta' }, visibleSheets().length + ' 个工作表'),
+        h('span', { class: 'meta' }, [
+          visibleSheets().length + ' 个工作表',
+          fileSize.value != null ? ' · 源文件 ' + formatBytes(fileSize.value) : null,
+          dataBytes.value != null ? h('span', { key: 'data', attrs: { title: '模型数据体积估算(确定性;非真实 JS 堆,实际堆约 1.5~3x)' } }, ' · 数据约 ' + formatBytes(dataBytes.value)) : null,
+          heapBytes.value != null ? h('span', { key: 'heap', attrs: { title: 'JS 堆增量(performance.memory;仅 Chromium、整页口径、被安全分桶粗化)' } }, [' · 堆约 ' + formatBytes(heapBytes.value), h('span', { key: 'r', class: 'rough' }, '粗略')]) : null,
+        ]),
         h('div', { class: 'spacer' }),
         // 导出下拉
         h('div', { class: 'ov-export-wrap', attrs: { 'data-tb-menu': 'true' } }, [
@@ -978,9 +1147,77 @@ export default defineComponent({
       ])
     }
 
-    /** Action 工具栏 (1:1 跟 Vue 3 SFC ActionToolbar) — SVG 图标 + 下拉子菜单 */
+    /** Ribbon 选项卡条 (1:1 跟 Vue 3 SFC RibbonBar) — 多板块才显示 */
+    function renderRibbonTabs(): VNode | null {
+      if (!workbook.value || !showActionBar.value) return null
+      const l = ribbonLayout.value
+      if (l.singleSection || !l.sections) return null
+      const children: VNode[] = l.sections.map((s) => h('button', {
+        key: s.id,
+        class: { 'ov-ribbon-tab': true, active: s.id === activeSectionId.value },
+        attrs: { role: 'tab', 'aria-selected': String(s.id === activeSectionId.value) },
+        on: { click: () => { activeSectionId.value = s.id } },
+      }, s.name))
+      children.push(h('span', { key: '__spacer', class: 'ov-ribbon-spacer' }))
+      if (ribbonModeActive.value) {
+        children.push(h('button', {
+          key: '__gear',
+          class: 'ov-ribbon-gear',
+          attrs: { title: '设置(工具板块 / 常规 / 视图)' },
+          on: { click: openSettings },
+        }, [h('span', { key: 'ic', class: 'ic', domProps: { innerHTML: svgWrap(I('settings')) } }), h('span', { key: 'lbl', class: 'lbl' }, '设置')]))
+      }
+      return h('div', { key: 'ribbon-tabs', class: 'ov-ribbon-tabs', attrs: { role: 'tablist' } }, children)
+    }
+
+    /** 一个 Ribbon 工具按钮(large 大 / small 小),含下拉 (1:1 跟 Vue 3 RibbonBar) */
+    function renderRibbonBtn(it: ResolvedToolbarItem, large: boolean): VNode {
+      if (it.type === 'separator') return h('span', { key: it.id, class: 'ov-rb-vsep' })
+      const hasSub = !!it.items?.length
+      const open = menuOpenId.value === it.id
+      const onClick = (e: Event) => { e.stopPropagation(); if (it.disabled) return; if (hasSub) toggleMenu(it.id); else { it.onClick?.(); setMenuOpen(null) } }
+      const btnChildren: (VNode | null)[] = []
+      if (it.iconSvg) btnChildren.push(h('span', { class: large ? 'ov-rb-ic-lg' : 'ov-rb-ic-sm', domProps: { innerHTML: svgWrap(it.iconSvg) } }))
+      else if (it.icon) btnChildren.push(h('span', { class: 'ov-at-ic-e' }, it.icon))
+      if (large) btnChildren.push(h('span', { class: 'ov-rb-lb' }, [it.label, hasSub ? h('span', { class: 'ov-rb-caret-inline' }, '▾') : null]))
+      else if ((hasSub || it.showLabel) && it.label) btnChildren.push(h('span', { class: 'ov-rb-lb-sm' }, it.label))
+      if (!large && hasSub) btnChildren.push(h('span', { class: 'ov-rb-caret', domProps: { innerHTML: svgWrap(I('caret')) } }))
+      return h('div', { key: it.id, class: 'ov-at-dd', attrs: { 'data-tb-menu': 'true' } }, [
+        h('button', {
+          class: { 'ov-rb-btn': true, 'ov-rb-large': large, 'ov-rb-small': !large, active: !!it.active, open, combo: !large && hasSub && !!it.label },
+          attrs: { disabled: !!it.disabled, title: it.title || it.label || it.id },
+          on: { click: onClick },
+        }, btnChildren),
+        (hasSub && open) ? renderToolbarMenu(it.items!, (sub) => { if (!sub.keepOpen) setMenuOpen(null); sub.onClick?.() }) : null,
+      ])
+    }
+
+    /** WPS 分组面板 (1:1 跟 Vue 3 RibbonBar) — 多板块时渲染 */
+    function renderRibbonPanel(): VNode | null {
+      if (!workbook.value || !showActionBar.value) return null
+      const l = ribbonLayout.value
+      if (l.singleSection || !l.sections) return null
+      const groupNodes: VNode[] = []
+      groupsForActive.value.forEach((g, gi) => {
+        if (gi > 0) groupNodes.push(h('div', { key: 'sep-' + g.id, class: 'ov-rb-sep' }))
+        const bodyNodes: VNode[] = []
+        segmentGroupItems(g.items).forEach((seg, si) => {
+          if (seg.kind === 'large') bodyNodes.push(renderRibbonBtn(seg.item, true))
+          else bodyNodes.push(h('div', { key: 'sm-' + si, class: 'ov-rb-smalls' },
+            seg.rows.map((row, ri) => h('div', { key: ri, class: 'ov-rb-row' }, row.map((it) => renderRibbonBtn(it, false))))))
+        })
+        groupNodes.push(h('div', { key: 'g-' + g.id, class: 'ov-rb-group' }, [
+          h('div', { key: 'body', class: 'ov-rb-body' }, bodyNodes),
+          g.name ? h('div', { key: 'name', class: 'ov-rb-gname' }, g.name) : null,
+        ]))
+      })
+      return h('div', { key: 'ribbon-panel', class: 'ov-rb-panel' }, groupNodes)
+    }
+
+    /** Action 工具栏 (legacy 单板块) — SVG 图标 + 下拉子菜单;多板块走 renderRibbonPanel */
     function renderActionToolbar(): VNode | null {
       if (!workbook.value || !showActionBar.value) return null
+      if (!ribbonLayout.value.singleSection) return null
       const items = resolvedToolbar.value
       const renderItem = (it: ResolvedToolbarItem): VNode => {
         if (it.type === 'separator') return h('span', { key: it.id, class: 'ov-at-divider' })
@@ -1004,7 +1241,7 @@ export default defineComponent({
             it.label ? h('span', { class: 'ov-at-lb' }, it.label) : null,
             hasSub ? h('span', { class: 'ov-at-caret', domProps: { innerHTML: svgWrap(I('caret')) } }) : null,
           ]),
-          (hasSub && open) ? renderToolbarMenu(it.items!, (sub) => { setMenuOpen(null); sub.onClick?.() }) : null,
+          (hasSub && open) ? renderToolbarMenu(it.items!, (sub) => { if (!sub.keepOpen) setMenuOpen(null); sub.onClick?.() }) : null,
         ])
       }
       return h('div', { key: 'action', class: 'ov-action-toolbar' }, items.map(renderItem))
@@ -1248,6 +1485,8 @@ export default defineComponent({
       on: { keydown: onRootKeydown },
     }, [
       renderHeader(),
+      renderRibbonTabs(),
+      renderRibbonPanel(),
       renderActionToolbar(),
       renderFormulaBar(),
       // render-area 外壳 — controller 在 onMounted 时手动 createElement + appendChild 进来,

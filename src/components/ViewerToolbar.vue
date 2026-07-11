@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
+import { formatBytes } from '@/core/model/size-estimate'
 
 defineProps<{
   fileName?: string
@@ -7,6 +8,12 @@ defineProps<{
   templateName?: string
   sheetCount: number
   zoom: number
+  /** 源文件大小(字节;精确)。null=无源文件(如 JSON 数据源) */
+  fileSize?: number | null
+  /** 模型数据体积估算(字节;确定性,非真实堆) */
+  dataBytes?: number | null
+  /** JS 堆增量(字节;仅 Chromium performance.memory,整页、粗) */
+  heapBytes?: number | null
 }>()
 const emit = defineEmits<{
   (e: 'update:zoom', value: number): void
@@ -51,7 +58,9 @@ onBeforeUnmount(() => {
     <span class="file" :title="(fileName || '未命名工作簿') + (templateName ? ' · 模板: ' + templateName : '')">
       {{ fileName || '未命名工作簿' }}<span v-if="templateName" class="tpl"> · 模板: {{ templateName }}</span>
     </span>
-    <span class="meta">{{ sheetCount }} 个工作表</span>
+    <span class="meta">
+      {{ sheetCount }} 个工作表<template v-if="fileSize != null"> · 源文件 {{ formatBytes(fileSize) }}</template><template v-if="dataBytes != null"> · <span title="模型数据体积估算(确定性;非真实 JS 堆,实际堆约 1.5~3x)">数据约 {{ formatBytes(dataBytes) }}</span></template><template v-if="heapBytes != null"> · <span title="JS 堆增量(performance.memory;仅 Chromium、整页口径、被安全分桶粗化)">堆约 {{ formatBytes(heapBytes) }}<span class="rough">粗略</span></span></template>
+    </span>
     <div class="spacer" />
 
     <div class="export-wrap">
@@ -107,6 +116,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .meta { color: #888; }
+.meta .rough { font-size: 10px; color: #b0b4ba; margin-left: 2px; vertical-align: 1px; }
 .spacer { flex: 1; }
 
 .export-wrap { position: relative; }

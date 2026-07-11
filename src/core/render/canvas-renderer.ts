@@ -122,6 +122,8 @@ export class CanvasRenderer {
   metrics: GridMetrics
   private merges: MergeIndex
   private freeze: FreezeGeometry
+  /** 冻结预览(WPS 冻结 ▾ 悬停某项时高亮将冻结的区域:灰底 + 分割线加重);null=不画。 */
+  private freezePreview: { rows: number; cols: number } | null = null
   private cond: ConditionalEngine
   private ctx: CanvasRenderingContext2D
   private dpr = 1
@@ -570,6 +572,7 @@ export class CanvasRenderer {
     ctx.clearRect(0, 0, width, height)
     ctx.fillStyle = background
     ctx.fillRect(0, 0, width, height)
+    this.drawBackgroundImage(view) // 工作表背景图(网格后,平铺)
 
     const layout = computeViewport(this.metrics, this.freeze, view.scrollX, view.scrollY, width, height)
 
@@ -577,6 +580,7 @@ export class CanvasRenderer {
       this.drawPane(pane, zoom)
     }
 
+    this.drawWatermark(view) // 文字水印(网格上,半透明旋转平铺)
     if (flags.headers) this.drawHeaders(layout.panes, view)
     this.drawFreezeLines(layout) // 导出时 freeze=0 → 直接返回
     if (flags.pageBreaks) this.drawPageBreaks(view)
@@ -584,6 +588,38 @@ export class CanvasRenderer {
     if (flags.selection && this.findHits.length) this.drawFind(view)
     if (flags.selection) this.drawSelection(view)
     if (flags.selection) this.drawFillPreview(view)
+    if (flags.selection && this.freezePreview) this.drawFreezePreview(view)
+  }
+
+  /** 设/清冻结预览区(悬停冻结菜单项时高亮将冻结的行/列区域)。调用方随后 render()。 */
+  setFreezePreview(p: { rows: number; cols: number } | null): void {
+    this.freezePreview = p
+  }
+
+  /** 画冻结预览:将冻结的顶部 rows 行 + 左侧 cols 列铺灰底,分割线加重(对齐 WPS 悬停高亮)。 */
+  private drawFreezePreview(view: ViewState): void {
+    const p = this.freezePreview
+    if (!p || (p.rows <= 0 && p.cols <= 0)) return
+    const ctx = this.ctx
+    const m = this.metrics
+    const hw = m.rowHeaderWidth
+    const hh = m.colHeaderHeight
+    const w = view.width
+    const h = view.height
+    // 预览时尚未真正冻结 → 目标行/列在当前滚动下的屏幕分割位置
+    const splitX = p.cols > 0 ? hw + m.colLeft(p.cols) - view.scrollX : hw
+    const splitY = p.rows > 0 ? hh + m.rowTop(p.rows) - view.scrollY : hh
+    ctx.save()
+    // 灰底(行带满宽 + 列带满高;重叠角自然叠一次更深,可接受)
+    ctx.fillStyle = 'rgba(96,105,115,0.16)'
+    if (p.rows > 0 && splitY > hh) ctx.fillRect(hw, hh, w - hw, Math.min(splitY, h) - hh)
+    if (p.cols > 0 && splitX > hw) ctx.fillRect(hw, hh, Math.min(splitX, w) - hw, h - hh)
+    // 分割线加重
+    ctx.strokeStyle = '#3c4149'
+    ctx.lineWidth = 2
+    if (p.rows > 0 && splitY > hh && splitY < h) { ctx.beginPath(); ctx.moveTo(hw, Math.round(splitY) + 0.5); ctx.lineTo(w, Math.round(splitY) + 0.5); ctx.stroke() }
+    if (p.cols > 0 && splitX > hw && splitX < w) { ctx.beginPath(); ctx.moveTo(Math.round(splitX) + 0.5, hh); ctx.lineTo(Math.round(splitX) + 0.5, h); ctx.stroke() }
+    ctx.restore()
   }
 
   /** 画各透视表的行分组折叠/展开按钮(贴在分组表头格最左)。 */
@@ -1117,6 +1153,49 @@ export class CanvasRenderer {
     ctx.restore()
   }
 
+  /** 工作表背景图(WPS 背景):在数据区(表头之后)平铺,固定不随滚动。1.16.0 */
+  private drawBackgroundImage(view: ViewState): void {
+    const bg = this.sheet.background
+    if (!bg?.src) return
+    const el = this.getCellImageEl(bg.src)
+    if (!el || !el.complete || !el.naturalWidth) return
+    const ctx = this.ctx
+    const x0 = this.metrics.rowHeaderWidth
+    const y0 = this.metrics.colHeaderHeight
+    const w = el.naturalWidth
+    const h = el.naturalHeight
+    ctx.save()
+    ctx.beginPath(); ctx.rect(x0, y0, view.width - x0, view.height - y0); ctx.clip()
+    for (let y = y0; y < view.height; y += h)
+      for (let x = x0; x < view.width; x += w) ctx.drawImage(el, x, y, w, h)
+    ctx.restore()
+  }
+
+  /** 文字水印(WPS 水印,仅屏幕):数据区半透明旋转平铺。1.16.0 */
+  private drawWatermark(view: ViewState): void {
+    const wm = this.sheet.watermark
+    if (!wm?.text) return
+    const ctx = this.ctx
+    const x0 = this.metrics.rowHeaderWidth
+    const y0 = this.metrics.colHeaderHeight
+    const fs = wm.fontSize ?? 48
+    ctx.save()
+    ctx.beginPath(); ctx.rect(x0, y0, view.width - x0, view.height - y0); ctx.clip()
+    ctx.globalAlpha = wm.opacity ?? 0.12
+    ctx.fillStyle = wm.color ?? '#888888'
+    ctx.font = `bold ${fs}px -apple-system,'Segoe UI','Microsoft YaHei',sans-serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    const angle = ((wm.angle ?? -30) * Math.PI) / 180
+    const tileW = Math.max(240, ctx.measureText(wm.text).width + 120)
+    const tileH = fs * 4
+    for (let y = y0 + tileH / 2; y < view.height + tileH; y += tileH)
+      for (let x = x0 + tileW / 2; x < view.width + tileW; x += tileW) {
+        ctx.save(); ctx.translate(x, y); ctx.rotate(angle); ctx.fillText(wm.text, 0, 0); ctx.restore()
+      }
+    ctx.restore()
+  }
+
   /** 取/起一张内嵌图的解码;未缓存则起加载,onload 请求重绘(无 DOM 环境返 null) */
   private getCellImageEl(src: string): HTMLImageElement | null {
     const cached = this.cellImageCache.get(src)
@@ -1446,10 +1525,17 @@ export class CanvasRenderer {
     ctx.strokeStyle = color
     ctx.lineWidth = 1
     if (style.font.underline) {
+      const uy = Math.round(ty + 2) + 0.5
       ctx.beginPath()
-      ctx.moveTo(tx, Math.round(ty + 2) + 0.5)
-      ctx.lineTo(tx + width, Math.round(ty + 2) + 0.5)
+      ctx.moveTo(tx, uy)
+      ctx.lineTo(tx + width, uy)
       ctx.stroke()
+      if (style.font.underlineStyle === 'double') {
+        ctx.beginPath()
+        ctx.moveTo(tx, uy + 2)
+        ctx.lineTo(tx + width, uy + 2)
+        ctx.stroke()
+      }
     }
     if (style.font.strike) {
       const sy = Math.round(ty - style.font.size * 0.35) + 0.5

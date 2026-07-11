@@ -6,6 +6,7 @@
 import type { CellImage, CellModel, CellStyle, CellStyleOverride, ColumnInfo, ImageAnchor, MergeRange, RowInfo, SheetModel, WorkbookModel } from './types'
 import { cellKey } from './types'
 import type { CellValue } from './data-access'
+import { dispImgIdOf } from './dispimg'
 import { pxToEmu } from '../layout/units'
 
 /** 由输入值推断单元格类型 + 组装 CellModel(轻量 Excel 式输入:= 开头 → 公式,纯数字串 → 数字)。 */
@@ -16,7 +17,11 @@ function inferCell(row: number, col: number, value: CellValue, styleId: number):
   if (value instanceof Date) return { row, col, type: 'date', raw: value, styleId }
   // string:
   const s = value
-  if (s[0] === '=') return { row, col, type: 'formula', raw: null, formula: s, styleId } // E4 前无重算,raw 待引擎填
+  if (s[0] === '=') {
+    // DISPIMG 公式 → 同时派生 dispImgId(单一真相源,与 parser 回填规则一致),避免写入层把内嵌图写丢
+    const id = dispImgIdOf(s)
+    return { row, col, type: 'formula', raw: null, formula: s, styleId, ...(id ? { dispImgId: id } : {}) } // E4 前无重算,raw 待引擎填
+  }
   if (s.trim() !== '' && !isNaN(Number(s))) return { row, col, type: 'number', raw: Number(s), styleId }
   return { row, col, type: 'string', raw: s, styleId }
 }
@@ -116,7 +121,7 @@ export function setRowHeight(sheet: SheetModel, row: number, height: number): vo
 
 /** 浅克隆 ImageAnchor(共享不可变的 bytes/src,省内存;命令逆向 / 拖拽起始态用)。 */
 export function cloneImageAnchor(a: ImageAnchor): ImageAnchor {
-  return { ...a, from: { ...a.from }, to: a.to ? { ...a.to } : undefined }
+  return { ...a, from: { ...a.from }, to: a.to ? { ...a.to } : undefined, crop: a.crop ? { ...a.crop } : undefined }
 }
 
 /** 加一张图(index 缺省追加到末尾),返回插入位置。 */

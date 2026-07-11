@@ -51,6 +51,8 @@ export interface Font {
   bold: boolean
   italic: boolean
   underline: boolean
+  /** 下划线样式(仅 underline=true 时有意义);缺省视为 single。'double' = 双下划线。 */
+  underlineStyle?: 'single' | 'double'
   strike: boolean
   color: CssColor
 }
@@ -201,6 +203,10 @@ export interface ImageAnchor {
   extWidthEmu?: number
   extHeightEmu?: number
   editAs?: string
+  /** 旋转角度(顺时针度数,0~359;缺省 0)。渲染 CSS transform:rotate,导出 OOXML xfrm@rot(60000×度)。 */
+  rotation?: number
+  /** 裁剪(各边隐藏比例 0~1,同 OOXML blipFill srcRect)。缺省不裁。可见区 = 1-l-r 宽 / 1-t-b 高,缩放填满 ext 框。 */
+  crop?: { l: number; t: number; r: number; b: number }
 }
 export interface AnchorCell {
   col: number // 0-based
@@ -304,7 +310,32 @@ export interface SheetModel {
   pageBreaks?: { rows: number[]; cols: number[] }
   /** 原生页面设置(打印/导出默认值来源);缺省走 export 模块默认 */
   pageSetup?: PageSetupModel
+  /** 工作表背景图片(WPS「背景」;平铺画在网格后。导出经 zip 层注入 sheet <picture>)。1.16.0 */
+  background?: SheetBackground
+  /** 文字水印(WPS「水印」;半透明旋转平铺画在网格上。**仅屏幕显示,不导出 .xlsx**)。1.16.0 */
+  watermark?: WatermarkModel
   showGridLines: boolean
+}
+
+/** 工作表背景图片。 */
+export interface SheetBackground {
+  bytes?: Uint8Array
+  mime?: string
+  /** 渲染用(blob/data URL;finalize 阶段由 bytes 生成)。 */
+  src: string
+}
+
+/** 文字水印(仅屏幕显示)。 */
+export interface WatermarkModel {
+  text: string
+  /** 字号 pt(默认 48)。 */
+  fontSize?: number
+  /** 不透明度 0~1(默认 0.12)。 */
+  opacity?: number
+  /** 颜色(默认灰)。 */
+  color?: CssColor
+  /** 旋转角度(度,默认 -30)。 */
+  angle?: number
 }
 
 /** OOXML 原生页面设置(pageSetup + pageMargins + 打印区域/标题),用作导出默认值 */
@@ -326,6 +357,10 @@ export interface PageSetupModel {
   printTitleRows?: [number, number]
   /** 打印标题列 [c0,c1] 0-based(横向分页时左侧重复;当前竖向分页管线不应用) */
   printTitleCols?: [number, number]
+  /** 打印网格线(OOXML `<printOptions gridLines>`;打印/导出输出画网格,与屏幕 showGridLines 无关) */
+  printGridLines?: boolean
+  /** 打印行号列标(OOXML `<printOptions headings>`;打印/导出输出带行号列标) */
+  printHeadings?: boolean
 }
 
 /** 形状 / 文本框: 用锚点定位,带填充/边框/文字 */

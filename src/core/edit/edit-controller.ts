@@ -3,12 +3,12 @@
  * 发"前后完整快照"事件、暴露命令式编辑 API + 查询 API。组合进 ViewerController(非继承)。
  * 这是要求 5("一切都有 API/事件")的承重墙:UI/公式/导出都建在它上面。
  */
-import type { CellModel, CellStyle, CellStyleOverride, ColumnInfo, ConditionalRule, ImageAnchor, MergeRange, RowInfo, SheetModel, WorkbookModel } from '../model/types'
+import type { CellModel, CellStyle, CellStyleOverride, ColumnInfo, ConditionalRule, ImageAnchor, MergeRange, PageSetupModel, RowInfo, SheetBackground, SheetModel, WatermarkModel, WorkbookModel } from '../model/types'
 import { cellKey } from '../model/types'
 import type { CellValue } from '../model/data-access'
 import { buildCellSnapshot, type CellSnapshot } from '../model/snapshot'
 import { cloneWorkbook, restoreWorkbookInto } from '../model/clone'
-import { cloneImageAnchor, convertFloatToCellImage, convertCellImageToFloat, setCellValue, setCellModel, addImage, internStyle, restoreDimension } from '../model/mutations'
+import { cloneImageAnchor, convertFloatToCellImage, convertCellImageToFloat, setCellValue, setCellModel, addImage, internStyle, restoreDimension, applyStyleOverride } from '../model/mutations'
 import { type PasteBehavior, DEFAULT_PASTE_BEHAVIOR, resolvePasteBehavior, resolvePastedCellStyle, shouldApplyColWidth } from './paste-behavior'
 import { pxToEmu } from '../layout/units'
 import type { ParsedClipboard } from './clipboard-html'
@@ -291,6 +291,20 @@ export class EditController {
     return !!inv
   }
 
+  /** 改页面设置 / 分页符 / 背景 / 水印(替换式,单次撤销);cfg 里给了哪个键就改哪个。1.16.0 页面选项卡 */
+  setPageConfig(cfg: { pageSetup?: PageSetupModel; pageBreaks?: { rows: number[]; cols: number[] }; background?: SheetBackground; watermark?: WatermarkModel }): boolean {
+    if (!this.host.isEditingEnabled()) return false
+    if (!this.host.getSheet()) return false
+    this.ensureBaseline()
+    const inv = this.exec({ kind: 'set-page-config', ...cfg }, 'api')
+    if (inv) {
+      this.pushUndo(inv)
+      this.markDirty()
+      this.host.onModelChange()
+    }
+    return !!inv
+  }
+
   /** 合并区 m 是否与矩形 [top,left]-[bottom,right] 有交叠(用于清粘贴区内的目标原有合并)。 */
   private _mergeOverlaps(m: MergeRange, top: number, left: number, bottom: number, right: number): boolean {
     return !(m.bottom < top || m.top > bottom || m.right < left || m.left > right)
@@ -554,6 +568,85 @@ export class EditController {
       this.markDirty()
     }
     return !!inv
+  }
+
+  /** 批量套多段样式(每段 cells+patch,按序 merge),一次工作簿快照 → 单次撤销。用于表格样式(表头/隔行/边框)。 */
+  setStyleRegions(regions: { cells: CellPos[]; patch: CellStyleOverride }[]): boolean {
+    if (!this.host.isEditingEnabled()) return false
+    const wb = this.host.getWorkbook()
+    const sheet = this.host.getSheet()
+    if (!wb || !sheet) return false
+    this.ensureBaseline()
+    const snap = cloneWorkbook(wb)
+    let any = false
+    for (const rg of regions) {
+      for (const c of rg.cells) {
+        if (!this.host.isEditable(c.row, c.col)) continue
+        applyStyleOverride(sheet, c.row, c.col, rg.patch)
+        any = true
+      }
+    }
+    if (!any) return false
+    this.pushUndo({ kind: 'restore-wb', snapshot: snap })
+    this.markDirty()
+    this.host.onModelChange()
+    if (this.host.isRecalcEnabled()) this.refreshEngine()
+    return true
+  }
+
+  /** 填充:一批格设值(可为公式串)+ 可选从某格复制样式(共享 styleId),一次快照单次撤销。1.16.0 */
+  fillCells(jobs: { row: number; col: number; value?: CellValue; styleFrom?: { row: number; col: number } }[]): boolean {
+    if (!this.host.isEditingEnabled()) return false
+    const wb = this.host.getWorkbook()
+    const sheet = this.host.getSheet()
+    if (!wb || !sheet) return false
+    this.ensureBaseline()
+    const snap = cloneWorkbook(wb)
+    let any = false
+    for (const j of jobs) {
+      if (!this.host.isEditable(j.row, j.col)) continue
+      if (j.value !== undefined) setCellValue(sheet, j.row, j.col, j.value)
+      if (j.styleFrom) {
+        const sid = sheet.cells.get(cellKey(j.styleFrom.row, j.styleFrom.col))?.styleId ?? 0
+        const key = cellKey(j.row, j.col)
+        const cell = sheet.cells.get(key)
+        if (cell) cell.styleId = sid
+        else sheet.cells.set(key, { row: j.row, col: j.col, type: 'empty', raw: null, styleId: sid })
+      }
+      any = true
+    }
+    if (!any) return false
+    this.pushUndo({ kind: 'restore-wb', snapshot: snap })
+    this.markDirty()
+    this.host.onModelChange()
+    if (this.host.isRecalcEnabled()) this.refreshEngine()
+    return true
+  }
+
+  /** 清除格(all=删格 / comments=清批注),一次快照单次撤销。1.16.0 */
+  clearCellsSnapshot(range: MergeRange, mode: 'all' | 'comments'): boolean {
+    if (!this.host.isEditingEnabled()) return false
+    const wb = this.host.getWorkbook()
+    const sheet = this.host.getSheet()
+    if (!wb || !sheet) return false
+    this.ensureBaseline()
+    const snap = cloneWorkbook(wb)
+    let any = false
+    for (let row = range.top; row <= range.bottom; row++)
+      for (let col = range.left; col <= range.right; col++) {
+        if (!this.host.isEditable(row, col)) continue
+        const key = cellKey(row, col)
+        const c = sheet.cells.get(key)
+        if (!c) continue
+        if (mode === 'all') { sheet.cells.delete(key); any = true }
+        else if (c.comment) { c.comment = undefined; any = true }
+      }
+    if (!any) return false
+    this.pushUndo({ kind: 'restore-wb', snapshot: snap })
+    this.markDirty()
+    this.host.onModelChange()
+    if (this.host.isRecalcEnabled()) this.refreshEngine()
+    return true
   }
 
   // ---- 行列结构编辑(E7;增删行列,快照逆) ----

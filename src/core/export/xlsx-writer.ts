@@ -12,6 +12,7 @@ import { GridMetrics } from '../layout/grid-metrics'
 import { anchorRect } from '../overlay/anchor'
 import { emuToPx, DEFAULT_MDW, PX_PER_POINT } from '../layout/units'
 import { injectCellImagesIntoZip } from './wps-cellimages'
+import { injectBackgroundsIntoZip } from './ws-background'
 import { injectPivotTablesIntoZip, restoreOriginalPivotPartsIntoZip } from './pivot-tables'
 import type { ExportProgressFn } from '../progress'
 import { checkAborted } from './abort'
@@ -69,7 +70,7 @@ function toExcelRichFont(f: Partial<CellStyle['font']>): Record<string, unknown>
   if (f.size) out.size = f.size
   if (f.bold) out.bold = true
   if (f.italic) out.italic = true
-  if (f.underline) out.underline = true
+  if (f.underline) out.underline = f.underlineStyle === 'double' ? 'double' : true
   if (f.strike) out.strike = true
   if (color) out.color = { argb: color }
   return out
@@ -83,7 +84,7 @@ function applyStyle(ec: { font?: unknown; fill?: unknown; border?: unknown; alig
     size: f.size || undefined,
     bold: f.bold || undefined,
     italic: f.italic || undefined,
-    underline: f.underline || undefined,
+    underline: f.underline ? (f.underlineStyle === 'double' ? 'double' : true) : undefined,
     strike: f.strike || undefined,
     color: color ? { argb: color } : undefined,
   }
@@ -294,6 +295,41 @@ function fractional(sizeAt: (i: number) => number, base: number, offPx: number):
 }
 
 /** 重建一个工作表到 ExcelJS。 */
+/** 页面设置 + 分页符 → ExcelJS ws(1.16.0 页面选项卡;rebuild + overlay 共用)。 */
+function writePageSetupTo(ws: any, sheet: SheetModel): void {
+  const ps = sheet.pageSetup
+  const pb = sheet.pageBreaks
+  if (!ps && !pb) return
+  const setup = ws.pageSetup || (ws.pageSetup = {})
+  if (ps) {
+    if (ps.orientation) setup.orientation = ps.orientation
+    if (ps.paperFormat && !Array.isArray(ps.paperFormat)) setup.paperSize = ({ a4: 9, a3: 8, letter: 1 } as Record<string, number>)[ps.paperFormat]
+    if (ps.fitToPage) {
+      setup.fitToPage = true
+      if (ps.fitToWidth != null) setup.fitToWidth = ps.fitToWidth
+      if (ps.fitToHeight != null) setup.fitToHeight = ps.fitToHeight
+    } else if (ps.scale != null) setup.scale = ps.scale
+    if (ps.margins) {
+      const mm2in = (v: number) => Math.round((v / 25.4) * 1000) / 1000
+      setup.margins = {
+        top: mm2in(ps.margins.top), bottom: mm2in(ps.margins.bottom),
+        left: mm2in(ps.margins.left), right: mm2in(ps.margins.right),
+        header: mm2in(ps.margins.header), footer: mm2in(ps.margins.footer),
+      }
+    }
+    if (ps.printArea) setup.printArea = rangeRef(ps.printArea)
+    if (ps.printTitleRows) setup.printTitlesRow = `${ps.printTitleRows[0] + 1}:${ps.printTitleRows[1] + 1}`
+    if (ps.printTitleCols) setup.printTitlesColumn = `${colLetters(ps.printTitleCols[0])}:${colLetters(ps.printTitleCols[1])}`
+    // 打印选项(OOXML <printOptions>);ExcelJS 映射 showGridLines / showRowColHeaders
+    if (ps.printGridLines != null) setup.showGridLines = ps.printGridLines
+    if (ps.printHeadings != null) setup.showRowColHeaders = ps.printHeadings
+  }
+  if (pb) {
+    for (const r of pb.rows ?? []) { try { ws.getRow(r + 1).addPageBreak?.() } catch { /* ExcelJS 版本差异,跳过 */ } }
+    // 列分页符 ExcelJS 支持有限,当前 best-effort 略过
+  }
+}
+
 function writeSheet(ws: any, sheet: SheetModel, wb: any): void {
   // 列宽(px → 字符)/隐藏
   for (const [c, info] of sheet.columns) {
@@ -329,6 +365,8 @@ function writeSheet(ws: any, sheet: SheetModel, wb: any): void {
   }
   // 条件格式(1.9.0:rebuild 也回写,从模型重建;parsed 未编辑的用 raw 原样回写)
   writeConditionalFormatting(ws, sheet)
+  // 页面设置 + 分页符(1.16.0)
+  writePageSetupTo(ws, sheet)
   // 图片(best-effort,单张失败跳过)
   const metrics = new GridMetrics(sheet, 1)
   for (const anchor of sheet.images) {
@@ -390,6 +428,8 @@ function applyModelOntoSheet(ws: any, sheet: SheetModel): void {
   // 条件格式(1.9.0:overlay 也按模型重建 —— 未编辑的 parsed 规则用 raw 原样回写,不退化;
   // 用户新建/编辑/删除的反映进去)。注:清空 ws 原 CF 再重建,所以即便全删也对。
   writeConditionalFormatting(ws, sheet)
+  // 页面设置 + 分页符(1.16.0;overlay 也回写 —— 用户改了才有 pageSetup,没改则模型里就是原件解析值)
+  writePageSetupTo(ws, sheet)
 }
 
 /**
@@ -456,6 +496,13 @@ function finalizeBytes(buf: ArrayBuffer, workbook: WorkbookModel, opts: XlsxExpo
   let bytes: Uint8Array = new Uint8Array(buf)
   if (workbook.cellImages && workbook.cellImages.size) {
     bytes = injectCellImagesIntoZip(bytes, workbook)
+  }
+  if (workbook.sheets.some((s) => s.background)) {
+    try {
+      bytes = injectBackgroundsIntoZip(bytes, workbook)
+    } catch {
+      /* 背景回注失败不影响主体导出 */
+    }
   }
   if (opts.pivotTables) {
     try {
