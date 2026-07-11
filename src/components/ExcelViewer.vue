@@ -612,6 +612,8 @@ const formulaBarText = computed(() => {
   if (!r || !c) return ''
   return r.cellFormula(c.row, c.col) ?? r.cellText(c.row, c.col)
 })
+// 编辑栏显隐(视图选项卡「编辑栏」;selVersion 变化时重算)
+const showFormulaBar = computed(() => { void selVersion.value; return controller?.isFormulaBarVisible() ?? true })
 // 公式栏可编辑 + 与单元格联动(提交→改格;切格/格内编辑→栏更新)
 const fbDraft = ref('')
 const fbEditing = ref(false)
@@ -947,6 +949,14 @@ const viewerApi: ViewerApi = {
   isWorkbookProtected: () => controller?.isWorkbookProtected() ?? false,
   openProtectWorkbookDialog: () => controller?.openProtectWorkbookDialog() ?? false,
   shareWorkbookNotice: () => controller?.shareWorkbookNotice(),
+  isGridLinesVisible: () => controller?.isGridLinesVisible() ?? true,
+  toggleGridLines: () => controller?.toggleGridLines() ?? true,
+  areHeadersVisible: () => controller?.areHeadersVisible() ?? true,
+  toggleHeaders: () => controller?.toggleHeaders() ?? true,
+  isFormulaBarVisible: () => controller?.isFormulaBarVisible() ?? true,
+  toggleFormulaBar: () => controller?.toggleFormulaBar() ?? true,
+  isTaskPaneOpen: () => controller?.isTaskPaneOpen() ?? false,
+  toggleTaskPane: () => controller?.toggleTaskPane() ?? false,
   cutSelection: () => controller?.cutSelection() ?? Promise.resolve(false),
   clearSelectionFormat: () => controller?.clearSelectionFormat() ?? false,
   getPageSetup: () => controller?.getPageSetup() ?? {},
@@ -1552,7 +1562,7 @@ watch([renderTick, normalizedPlugins], renderPluginOverlays, { flush: 'post' })
       <ActionToolbar v-else :items="resolvedToolbar" />
     </slot>
 
-    <div v-if="workbook" class="formula-bar">
+    <div v-if="workbook && showFormulaBar" class="formula-bar">
       <span class="addr">{{ activeCellAddr || '—' }}</span>
       <span class="fx">fx</span>
       <!-- Phase 1.2.1 (2026-06-08): input → textarea, 长公式 / 多行内容自动撑高 (WPS 风格).

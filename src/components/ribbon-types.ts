@@ -218,6 +218,10 @@ export const TOOL_CATALOG: ToolMeta[] = [
   { id: 'protect-workbook', label: '保护工作簿', icon: 'protect-workbook', group: '审阅', size: 'large', requires: 'editable' },
   { id: 'share-workbook', label: '共享工作簿', icon: 'share-workbook', group: '审阅', size: 'large' },
   // —— 视图 ——
+  { id: 'view-formula-bar', label: '编辑栏', icon: 'view-formula-bar', group: '视图', size: 'small' },
+  { id: 'view-headers', label: '行号列标', icon: 'view-headers', group: '视图', size: 'small' },
+  { id: 'view-gridlines', label: '网格线', icon: 'view-gridlines', group: '视图', size: 'small' },
+  { id: 'view-taskpane', label: '任务窗格', icon: 'view-taskpane', group: '视图', size: 'small' },
   { id: 'zoom', label: '缩放', icon: 'zoom', group: '视图', size: 'small' },
   { id: 'template', label: '模板', icon: 'template', group: '视图', size: 'small' },
   { id: 'export', label: '导出', icon: 'export', group: '视图', size: 'large' },
@@ -284,6 +288,7 @@ export const DEFAULT_RIBBON: RibbonConfig = {
       { id: 'protect', name: '保护', tools: ['cell-lock', '/', 'allow-edit-ranges', 'protect-sheet', 'protect-workbook', 'share-workbook'] },
     ] },
     { id: 'view', name: '视图', editable: true, groups: [
+      { id: 'show', name: '显示', tools: ['view-formula-bar', 'view-headers', '/', 'view-gridlines', 'view-taskpane'] },
       { id: 'window', name: '窗口', tools: ['freeze'] },
       { id: 'zoomg', name: '显示比例', tools: ['zoom'] },
       { id: 'misc', name: '其它', tools: ['template'] },

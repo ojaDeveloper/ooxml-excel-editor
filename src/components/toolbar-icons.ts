@@ -133,6 +133,14 @@ export const TOOLBAR_ICONS: Record<string, string> = {
   'protect-workbook': '<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 8h6M9 11h6M9 14h4"/>',
   // 共享工作簿(三点连线)
   'share-workbook': '<circle cx="6" cy="12" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M8 11l8-4M8 13l8 4"/>',
+  // 编辑栏(fx + 输入条)
+  'view-formula-bar': '<rect x="3" y="7" width="18" height="6" rx="1"/><text x="5" y="12" font-size="5" font-style="italic" font-family="Georgia,serif" fill="currentColor" stroke="none">fx</text><path d="M11 10h8"/>',
+  // 行号列标(表格左上角标)
+  'view-headers': '<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 8h18M9 4v16"/><rect x="3" y="4" width="6" height="4" fill="currentColor" stroke="none" opacity="0.75"/><rect x="3" y="8" width="6" height="12" fill="currentColor" stroke="none" opacity="0.2"/>',
+  // 网格线(九宫格)
+  'view-gridlines': '<rect x="3" y="3" width="18" height="18" rx="1"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>',
+  // 任务窗格(主区 + 右侧栏)
+  'view-taskpane': '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M15 4v16"/><path d="M17 8h2M17 11h2M17 14h2"/>',
   // 填充(向下箭头 + 底条)
   fill: '<line x1="12" y1="3" x2="12" y2="13"/><path d="M8 9l4 4 4-4"/><rect x="4" y="17" width="16" height="3" rx="1"/>',
   // 快速填充(闪电)

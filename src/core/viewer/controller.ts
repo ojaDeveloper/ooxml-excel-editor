@@ -61,6 +61,7 @@ import { TextToColumnsDialogHost } from './text-to-columns-dialog-host'
 import { ProtectSheetDialogHost } from './protect-sheet-dialog-host'
 import { ProtectWorkbookDialogHost } from './protect-workbook-dialog-host'
 import { AllowEditRangesDialogHost, type AllowEditRangeRow } from './allow-edit-ranges-dialog-host'
+import { TaskPaneHost, type TaskPaneData } from './task-pane-host'
 import { parseFormula } from '../formula/builtin/parse'
 import { evalAst, type RefResolver } from '../formula/builtin/eval'
 import { scalarOf, isErr } from '../formula/builtin/values'
@@ -255,6 +256,7 @@ export class ViewerController {
   private protectSheetDialog = new ProtectSheetDialogHost()
   private protectWbDialog = new ProtectWorkbookDialogHost()
   private allowRangesDialog = new AllowEditRangesDialogHost()
+  private taskPane = new TaskPaneHost()
   private pivotDialog = new PivotDialogHost()
   private pivotPanel = new PivotFieldPanelHost()
   private pasteConfigDialog = new PasteConfigDialogHost()
@@ -456,6 +458,7 @@ export class ViewerController {
     if (this.sheet) this.overlays.position(this.sheet, r, this.view)
     this.editorHost.position() // 活动编辑器随滚动/缩放跟随(无则 no-op)
     this.updateValidationBubble() // 输入提示气泡随选区/滚动跟手(无则 no-op)
+    if (this.taskPane.isOpen()) this.taskPane.refresh() // 任务窗格随选区/滚动更新(签名去重)
     this.hooks.onRenderTick()
   }
 
@@ -677,6 +680,7 @@ export class ViewerController {
     this.protectSheetDialog.dispose()
     this.protectWbDialog.dispose()
     this.allowRangesDialog.dispose()
+    this.taskPane.dispose()
     this.pivotDialog.dispose()
     this.pivotPanel.dispose()
     this.pasteConfigDialog.dispose()
@@ -3903,6 +3907,79 @@ export class ViewerController {
   /** 共享工作簿(审阅「共享工作簿」)—— 该特性已被 Excel/WPS 官方弃用,占位提示不实现。 */
   shareWorkbookNotice(): void {
     this.validationPrompt.showError('information', '「共享工作簿」是已被官方弃用的旧特性,本组件不提供该能力。')
+  }
+
+  // ===== 视图选项卡:编辑栏 / 行号列标 / 网格线 / 任务窗格(1.16.0)=====
+
+  /** 网格线是否显示(视图「网格线」;跟随当前表 showGridLines)。 */
+  isGridLinesVisible(): boolean { return this.sheet?.showGridLines !== false }
+  /** 切换网格线显示(直接改当前表 showGridLines;非撤销,同 WPS 视图开关)。 */
+  toggleGridLines(): boolean {
+    if (!this.sheet) return false
+    this.sheet.showGridLines = !this.isGridLinesVisible()
+    this.render()
+    this.hooks.onSelectionChange()
+    return this.sheet.showGridLines
+  }
+
+  /** 行号列标是否显示(视图「行号列标」)。 */
+  areHeadersVisible(): boolean { return this.renderer?.areHeadersVisible() ?? true }
+  /** 切换行号列标显示(渲染器表头尺寸归 0 / 恢复;重建几何 + 刷内容尺寸;非撤销)。 */
+  toggleHeaders(): boolean {
+    const r = this.renderer
+    if (!r) return false
+    const on = !r.areHeadersVisible()
+    r.setShowHeaders(on)
+    this.refreshContentSize()
+    if (this.sheet) void this.overlays.build(this.sheet, r, this.view)
+    this.render()
+    this.hooks.onSelectionChange()
+    return on
+  }
+
+  /** 编辑栏是否显示(视图「编辑栏」;壳读此决定是否渲染公式栏)。 */
+  isFormulaBarVisible(): boolean { return this.formulaBarVisible }
+  /** 切换编辑栏显示(壳级 UI:改布尔 + 通知壳重渲)。 */
+  toggleFormulaBar(): boolean {
+    this.formulaBarVisible = !this.formulaBarVisible
+    this.hooks.onSelectionChange() // 通知壳重算 v-if
+    return this.formulaBarVisible
+  }
+  private formulaBarVisible = true
+
+  /** 任务窗格是否打开(视图「任务窗格」)。 */
+  isTaskPaneOpen(): boolean { return this.taskPane.isOpen() }
+  /** 切换任务窗格(右停靠面板:工作表导航 + 选区统计 + 视图开关)。 */
+  toggleTaskPane(): boolean {
+    if (this.taskPane.isOpen()) { this.taskPane.close(); this.hooks.onSelectionChange(); return false }
+    this.openTaskPane()
+    return true
+  }
+  private openTaskPane(): void {
+    this.taskPane.show({
+      getData: () => this.buildTaskPaneData(),
+      onToggle: (k) => {
+        if (k === 'formulaBar') this.toggleFormulaBar()
+        else if (k === 'headers') this.toggleHeaders()
+        else if (k === 'gridlines') this.toggleGridLines()
+        this.taskPane.refresh()
+      },
+      onClose: () => this.hooks.onSelectionChange(),
+    })
+    this.hooks.onSelectionChange()
+  }
+  /** 组装任务窗格数据(工作簿/表/选区/视图开关)。 */
+  private buildTaskPaneData(): TaskPaneData {
+    const sheets = this.workbook?.sheets.map((s) => s.name) ?? []
+    const sel = this.getSelection()
+    const stats = this.getSelectionStats()
+    return {
+      sheets,
+      activeSheet: this.activeIndex,
+      selectionRef: sel ? (sel.top === sel.bottom && sel.left === sel.right ? `${colLabel(sel.left)}${sel.top + 1}` : `${colLabel(sel.left)}${sel.top + 1}:${colLabel(sel.right)}${sel.bottom + 1}`) : '—',
+      count: stats?.count ?? 0, sum: stats?.sum ?? 0, average: stats?.avg ?? 0, numCount: stats?.numCount ?? 0,
+      formulaBar: this.isFormulaBarVisible(), headers: this.areHeadersVisible(), gridlines: this.isGridLinesVisible(),
+    }
   }
 
   /** 隐藏/显示选区所在行(WPS 行和列 ▾)。非撤销(可再"显示"还原)。 */

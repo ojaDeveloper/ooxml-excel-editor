@@ -47,6 +47,7 @@ export const STYLE_TOOL_IDS = new Set([
   'reapply', 'data-validation', 'dropdown-list', 'remove-duplicates', 'text-to-columns',
   'comment-new', 'comment-delete', 'comment-prev', 'comment-next', 'comment-show',
   'cell-lock', 'allow-edit-ranges', 'protect-sheet', 'protect-workbook', 'share-workbook',
+  'view-formula-bar', 'view-headers', 'view-gridlines', 'view-taskpane',
   'fill', 'flash-fill', 'cell-styles', 'table-styles', 'convert', 'image',
   'print-preview',
   'page-setup', 'page-margins', 'page-orientation', 'paper-size', 'print-scale', 'print-titles',
@@ -423,6 +424,15 @@ export function buildStyleTool(id: string, ctx: StyleToolCtx): ResolvedToolbarIt
       return bi({ id, iconSvg: I('protect-workbook'), label: '保护工作簿', title: '保护 / 撤销保护工作簿结构', disabled: disE, active: !!ctrl?.isWorkbookProtected?.(), onClick: () => ctrl?.openProtectWorkbookDialog() })
     case 'share-workbook':
       return bi({ id, iconSvg: I('share-workbook'), label: '共享工作簿', title: '该特性已被官方弃用', onClick: () => ctrl?.shareWorkbookNotice() })
+    // ---- 视图选项卡:显示开关(WPS 复选样式;active 反映开/关)----
+    case 'view-formula-bar':
+      return bi({ id, iconSvg: I('view-formula-bar'), label: '编辑栏', title: '显示/隐藏编辑栏', showLabel: true, active: ctrl?.isFormulaBarVisible?.() ?? true, onClick: () => ctrl?.toggleFormulaBar() })
+    case 'view-headers':
+      return bi({ id, iconSvg: I('view-headers'), label: '行号列标', title: '显示/隐藏行号列标', showLabel: true, active: ctrl?.areHeadersVisible?.() ?? true, onClick: () => ctrl?.toggleHeaders() })
+    case 'view-gridlines':
+      return bi({ id, iconSvg: I('view-gridlines'), label: '网格线', title: '显示/隐藏网格线', showLabel: true, active: ctrl?.isGridLinesVisible?.() ?? true, onClick: () => ctrl?.toggleGridLines() })
+    case 'view-taskpane':
+      return bi({ id, iconSvg: I('view-taskpane'), label: '任务窗格', title: '显示/隐藏任务窗格', showLabel: true, active: !!ctrl?.isTaskPaneOpen?.(), onClick: () => ctrl?.toggleTaskPane() })
     case 'fill':
       return bi({
         id, iconSvg: I('fill'), label: '填充', title: '填充(值+格式;公式自动改相对引用)', disabled: dis,

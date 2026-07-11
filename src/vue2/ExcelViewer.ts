@@ -747,6 +747,14 @@ export default defineComponent({
       isWorkbookProtected: () => controllerRef.value?.isWorkbookProtected() ?? false,
       openProtectWorkbookDialog: () => controllerRef.value?.openProtectWorkbookDialog() ?? false,
       shareWorkbookNotice: () => controllerRef.value?.shareWorkbookNotice(),
+      isGridLinesVisible: () => controllerRef.value?.isGridLinesVisible() ?? true,
+      toggleGridLines: () => controllerRef.value?.toggleGridLines() ?? true,
+      areHeadersVisible: () => controllerRef.value?.areHeadersVisible() ?? true,
+      toggleHeaders: () => controllerRef.value?.toggleHeaders() ?? true,
+      isFormulaBarVisible: () => controllerRef.value?.isFormulaBarVisible() ?? true,
+      toggleFormulaBar: () => controllerRef.value?.toggleFormulaBar() ?? true,
+      isTaskPaneOpen: () => controllerRef.value?.isTaskPaneOpen() ?? false,
+      toggleTaskPane: () => controllerRef.value?.toggleTaskPane() ?? false,
       cutSelection: () => controllerRef.value?.cutSelection() ?? Promise.resolve(false),
       clearSelectionFormat: () => controllerRef.value?.clearSelectionFormat() ?? false,
       getPageSetup: () => controllerRef.value?.getPageSetup() ?? {},
@@ -1272,6 +1280,8 @@ export default defineComponent({
 
     function renderFormulaBar(): VNode | null {
       if (!workbook.value) return null
+      void selVersion.value // 编辑栏显隐随视图开关(selVersion 变化重渲)
+      if (controllerRef.value?.isFormulaBarVisible() === false) return null
       const editable = fbCanEdit.value
       return h('div', { key: 'fbar', class: 'ov-formula-bar' }, [
         h('span', { class: 'addr' }, activeCellAddr.value || '—'),

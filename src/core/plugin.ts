@@ -329,6 +329,23 @@ export interface ViewerApi {
   openProtectWorkbookDialog(): boolean
   /** 共享工作簿(已被官方弃用)→ 提示占位,不实现。 */
   shareWorkbookNotice(): void
+  // ---- 视图选项卡(1.16.0)----
+  /** 网格线是否显示。 */
+  isGridLinesVisible(): boolean
+  /** 切换网格线显示;返回切换后状态。 */
+  toggleGridLines(): boolean
+  /** 行号列标是否显示。 */
+  areHeadersVisible(): boolean
+  /** 切换行号列标显示(表头尺寸归 0 / 恢复);返回切换后状态。 */
+  toggleHeaders(): boolean
+  /** 编辑栏(公式栏)是否显示(壳读此决定渲染)。 */
+  isFormulaBarVisible(): boolean
+  /** 切换编辑栏显示;返回切换后状态。 */
+  toggleFormulaBar(): boolean
+  /** 任务窗格是否打开。 */
+  isTaskPaneOpen(): boolean
+  /** 切换任务窗格(右停靠面板);返回切换后是否打开。 */
+  toggleTaskPane(): boolean
   /** 剪切(复制 + 清内容)。 */
   cutSelection(): Promise<boolean>
   /** 清除选区格式(不删值)。 */

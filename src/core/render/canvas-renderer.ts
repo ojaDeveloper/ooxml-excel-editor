@@ -126,6 +126,8 @@ export class CanvasRenderer {
   private freezePreview: { rows: number; cols: number } | null = null
   /** 「显示批注」(审阅选项卡):true=常驻画所有批注小黄框。 */
   private showAllComments = false
+  /** 行号列标(视图选项卡):false=隐藏行/列表头(metrics 表头尺寸归 0)。 */
+  private showHeaders = true
   private cond: ConditionalEngine
   private ctx: CanvasRenderingContext2D
   private dpr = 1
@@ -162,7 +164,7 @@ export class CanvasRenderer {
     this.ctx = ctx
     // 先做自动行高(撑高换行溢出的行)，再据此建几何
     autoFitRowHeights(sheet, workbook, ctx)
-    this.metrics = new GridMetrics(sheet, zoom, this.virtualRows, this.virtualCols)
+    this.metrics = new GridMetrics(sheet, zoom, this.virtualRows, this.virtualCols, this.showHeaders)
     this.merges = new MergeIndex(sheet)
     this.freeze = computeFreeze(sheet, this.metrics)
     this.cond = new ConditionalEngine(sheet)
@@ -179,9 +181,19 @@ export class CanvasRenderer {
   /** 改变缩放: 重建几何(列宽行高表头按 zoom 缩放)。合并/条件格式无需重建。 */
   setZoom(zoom: number): void {
     if (zoom === this.metrics.zoom) return
-    this.metrics = new GridMetrics(this.sheet, zoom, this.virtualRows, this.virtualCols)
+    this.metrics = new GridMetrics(this.sheet, zoom, this.virtualRows, this.virtualCols, this.showHeaders)
     this.freeze = computeFreeze(this.sheet, this.metrics)
   }
+
+  /** 行号列标显隐(视图选项卡);变了重建几何。返回是否变化。 */
+  setShowHeaders(on: boolean): boolean {
+    if (on === this.showHeaders) return false
+    this.showHeaders = on
+    this.metrics = new GridMetrics(this.sheet, this.metrics.zoom, this.virtualRows, this.virtualCols, this.showHeaders)
+    this.freeze = computeFreeze(this.sheet, this.metrics)
+    return true
+  }
+  areHeadersVisible(): boolean { return this.showHeaders }
 
   /**
    * 设虚拟外推行/列数(滚动出空行/空列);仅当变化时重建 GridMetrics,返回是否变了(变了需重绘 + 刷 spacer)。
@@ -191,7 +203,7 @@ export class CanvasRenderer {
     if (rows === this.virtualRows && cols === this.virtualCols) return false
     this.virtualRows = rows
     this.virtualCols = cols
-    this.metrics = new GridMetrics(this.sheet, this.metrics.zoom, rows, cols)
+    this.metrics = new GridMetrics(this.sheet, this.metrics.zoom, rows, cols, this.showHeaders)
     this.freeze = computeFreeze(this.sheet, this.metrics)
     return true
   }
@@ -419,7 +431,7 @@ export class CanvasRenderer {
 
   /** 列宽/行高变化后重建几何 */
   rebuildMetrics(): void {
-    this.metrics = new GridMetrics(this.sheet, this.metrics.zoom, this.virtualRows, this.virtualCols)
+    this.metrics = new GridMetrics(this.sheet, this.metrics.zoom, this.virtualRows, this.virtualCols, this.showHeaders)
     this.freeze = computeFreeze(this.sheet, this.metrics)
     this.merges = new MergeIndex(this.sheet) // 结构编辑(增删行列)会改 merges → 同步重建索引
   }
@@ -549,7 +561,7 @@ export class CanvasRenderer {
     const ch = view.height + 'px'
     if (this.canvas.style.width !== cw) this.canvas.style.width = cw
     if (this.canvas.style.height !== ch) this.canvas.style.height = ch
-    this.paint(view, { headers: true, pageBreaks: true, selection: true })
+    this.paint(view, { headers: this.showHeaders, pageBreaks: true, selection: true })
   }
 
   /**

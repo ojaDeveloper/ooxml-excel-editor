@@ -723,6 +723,35 @@ test.describe('WPS 式选项卡 Ribbon(工具板块 · 分组面板)', () => {
     await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.isWorkbookProtected())).toBe(true)
   })
 
+  test('视图组:编辑栏 / 行号列标 / 网格线 / 任务窗格 四开关', async ({ page }) => {
+    await page.setViewportSize({ width: 1680, height: 860 })
+    await loadSample(page)
+    await page.getByRole('checkbox', { name: 'Ribbon' }).check()
+    await page.locator('.ribbon-tabs').getByRole('tab', { name: '视图' }).click()
+    const panel = page.locator('.ribbon-panel')
+
+    // 编辑栏:默认显示 → 关 → 公式栏 DOM 消失
+    await expect(page.locator('.formula-bar')).toBeVisible()
+    await panel.locator('.rb-btn[title*="编辑栏"]').first().click()
+    await expect(page.locator('.formula-bar')).toBeHidden()
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.isFormulaBarVisible())).toBe(false)
+
+    // 行号列标:切换 → api 反映
+    await panel.locator('.rb-btn[title*="行号列标"]').first().click()
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.areHeadersVisible())).toBe(false)
+
+    // 网格线:切换 → sheet.showGridLines 反映
+    await panel.locator('.rb-btn[title*="网格线"]').first().click()
+    await expect.poll(() => page.evaluate(() => (window as any).__excelViewer.isGridLinesVisible())).toBe(false)
+
+    // 任务窗格:打开 → 右停靠面板可见;关闭 → 消失
+    await panel.locator('.rb-btn[title*="任务窗格"]').first().click()
+    await expect(page.locator('.ooxml-taskpane')).toBeVisible()
+    await expect(page.locator('.ooxml-taskpane')).toContainText('任务窗格')
+    await page.locator('.ooxml-taskpane [data-close]').click()
+    await expect(page.locator('.ooxml-taskpane')).toHaveCount(0)
+  })
+
   test('公式组:插入函数对话框(选函数→逐参→实时预览→插入)+ 计算选项手动/重算', async ({ page }) => {
     await page.setViewportSize({ width: 1680, height: 860 })
     await loadSample(page)

@@ -1004,6 +1004,14 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
     isWorkbookProtected: () => controllerRef.current?.isWorkbookProtected() ?? false,
     openProtectWorkbookDialog: () => controllerRef.current?.openProtectWorkbookDialog() ?? false,
     shareWorkbookNotice: () => controllerRef.current?.shareWorkbookNotice(),
+    isGridLinesVisible: () => controllerRef.current?.isGridLinesVisible() ?? true,
+    toggleGridLines: () => controllerRef.current?.toggleGridLines() ?? true,
+    areHeadersVisible: () => controllerRef.current?.areHeadersVisible() ?? true,
+    toggleHeaders: () => controllerRef.current?.toggleHeaders() ?? true,
+    isFormulaBarVisible: () => controllerRef.current?.isFormulaBarVisible() ?? true,
+    toggleFormulaBar: () => controllerRef.current?.toggleFormulaBar() ?? true,
+    isTaskPaneOpen: () => controllerRef.current?.isTaskPaneOpen() ?? false,
+    toggleTaskPane: () => controllerRef.current?.toggleTaskPane() ?? false,
     cutSelection: () => controllerRef.current?.cutSelection() ?? Promise.resolve(false),
     clearSelectionFormat: () => controllerRef.current?.clearSelectionFormat() ?? false,
     getPageSetup: () => controllerRef.current?.getPageSetup() ?? {},
@@ -1606,7 +1614,7 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
         </div>
       )}
 
-      {workbook && (
+      {workbook && controllerRef.current?.isFormulaBarVisible() !== false && (
         <div className="rxl-formula-bar">
           <span className="addr">{activeAddr || '—'}</span>
           <span className="fx">fx</span>

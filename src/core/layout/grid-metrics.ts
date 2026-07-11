@@ -30,15 +30,16 @@ export class GridMetrics {
   /** 当前缩放比例(几何与字体同步按它缩放，保证缩放后排版一致) */
   readonly zoom: number
 
-  constructor(private sheet: SheetModel, zoom = 1, virtualRows = 0, virtualCols = 0) {
+  constructor(private sheet: SheetModel, zoom = 1, virtualRows = 0, virtualCols = 0, showHeaders = true) {
     this.zoom = zoom
     this.cols = Math.max(sheet.dimension.cols, 1)
     this.rows = Math.max(sheet.dimension.rows, 1)
     this.vRows = Math.min(Math.max(this.rows, virtualRows), MAX_GRID_ROWS)
     this.vCols = Math.min(Math.max(this.cols, virtualCols), MAX_GRID_COLS)
-    this.colHeaderHeight = Math.round(22 * zoom)
+    // 行号列标(视图选项卡「行号列标」);隐藏时表头尺寸=0,网格从 0,0 起(所有命中/布局单一源于 metrics)
+    this.colHeaderHeight = showHeaders ? Math.round(22 * zoom) : 0
     // 行表头宽度随最大行号位数自适应(按虚拟行数,留足位数)
-    this.rowHeaderWidth = Math.round(Math.max(40, String(this.vRows).length * 8 + 16) * zoom)
+    this.rowHeaderWidth = showHeaders ? Math.round(Math.max(40, String(this.vRows).length * 8 + 16) * zoom) : 0
 
     this.colWidths = new Array(this.cols)
     this.colLefts = new Array(this.cols + 1)

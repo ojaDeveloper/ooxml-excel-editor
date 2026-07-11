@@ -13,6 +13,22 @@ describe('colIndexToLetters', () => {
   })
 })
 
+describe('GridMetrics 表头显隐(视图「行号列标」)', () => {
+  it('默认显示表头:rowHeaderWidth/colHeaderHeight > 0', () => {
+    const m = new GridMetrics(makeSheet({ dimension: { rows: 10, cols: 5 } }))
+    expect(m.rowHeaderWidth).toBeGreaterThan(0)
+    expect(m.colHeaderHeight).toBeGreaterThan(0)
+  })
+  it('showHeaders=false:表头尺寸归 0(网格从 0,0 起,命中/布局单一源于 metrics)', () => {
+    const m = new GridMetrics(makeSheet({ dimension: { rows: 10, cols: 5 } }), 1, 0, 0, false)
+    expect(m.rowHeaderWidth).toBe(0)
+    expect(m.colHeaderHeight).toBe(0)
+    // 列/行几何本身(相对网格原点)不受表头影响
+    expect(m.colLeft(1)).toBe(64)
+    expect(m.rowTop(3)).toBe(60)
+  })
+})
+
 describe('GridMetrics 几何', () => {
   const m = new GridMetrics(makeSheet({ dimension: { rows: 10, cols: 5 } }))
 
