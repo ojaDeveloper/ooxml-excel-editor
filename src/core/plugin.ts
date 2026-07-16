@@ -294,6 +294,22 @@ export interface ViewerApi {
   // ---- 数据选项卡 ----
   /** 重新应用当前筛选(数据变更后手动重跑)。 */
   reapplyFilters(): boolean
+  /** 切换自动筛选(在已用区/选区建立筛选区或取消)。 */
+  toggleAutoFilter(): void
+  /** 当前表是否有生效的筛选。 */
+  hasFilters(): boolean
+  /** 清除当前表全部筛选。 */
+  clearAllFilters(): void
+  /** 打开某列「条件筛选」对话框(数字/文本/日期,按列型;含前十项、高于/低于平均)。1.16.0 */
+  openFilterConditionDialog(col: number): void
+  /** 设/清某列条件筛选(cond=null 清除);程序化用。 */
+  applyFilterCondition(col: number, cond: import('./viewer/filter-engine').FilterCondition | null): boolean
+  /** 打开 WPS「查找和替换」对话框(tab='find'|'replace';框架无关 core DOM,含范围/方向/查找范围/通配符/全部查找)。1.16.1 */
+  openFindReplaceDialog(tab?: 'find' | 'replace'): void
+  /** 关闭查找和替换对话框 + 清查找态。1.16.1 */
+  closeFindReplaceDialog(): void
+  /** 当前查找和替换对话框是否打开。1.16.1 */
+  isFindDialogOpen(): boolean
   /** 打开数据有效性对话框(presetType='list' 供「下拉列表」直达)。需 editable。 */
   openDataValidationDialog(presetType?: 'list' | 'whole' | 'decimal' | 'date' | 'time' | 'textLength' | 'custom'): boolean
   /** 打开删除重复项对话框。需 editable。 */

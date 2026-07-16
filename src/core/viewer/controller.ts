@@ -62,6 +62,10 @@ import { ProtectSheetDialogHost } from './protect-sheet-dialog-host'
 import { ProtectWorkbookDialogHost } from './protect-workbook-dialog-host'
 import { AllowEditRangesDialogHost, type AllowEditRangeRow } from './allow-edit-ranges-dialog-host'
 import { TaskPaneHost, type TaskPaneData } from './task-pane-host'
+import { FilterPopupHost } from './filter-popup-host'
+import { inferFilterColType, resolveDynamicCondition, matchesCondition, type FilterCondition, type FilterCellValue } from './filter-engine'
+import { searchWorkbook, buildMatcher, type FindHit, type FindScope, type FindDirection, type FindLookIn } from './find-engine'
+import { FindReplaceDialogHost } from './find-replace-dialog-host'
 import { parseFormula } from '../formula/builtin/parse'
 import { evalAst, type RefResolver } from '../formula/builtin/eval'
 import { scalarOf, isErr } from '../formula/builtin/values'
@@ -85,7 +89,7 @@ export interface TooltipState {
   kind: 'overflow' | 'comment'
 }
 
-/** 查找状态快照(供壳渲染 FindBar) */
+/** 查找状态快照(供壳渲染查找和替换对话框) */
 export interface FindState {
   query: string
   matchCase: boolean
@@ -94,18 +98,15 @@ export interface FindState {
   index: number
   /** 替换文本(1.11.0;替换功能需 editable) */
   replace: string
+  /** WPS「查找和替换」深化(1.16.1) */
+  scope: FindScope
+  direction: FindDirection
+  lookIn: FindLookIn
+  wildcard: boolean
 }
 
-/** 自动筛选下拉浮层(列去重值 + 已选 + 屏幕位置) */
-export interface FilterPopupState {
-  col: number
-  values: string[]
-  selected: string[]
-  x: number
-  y: number
-  /** 该列当前排序方向(用于浮层高亮 ↑/↓);null = 未按此列排序 */
-  sortDir: 'asc' | 'desc' | null
-}
+/** 列筛选:按值(去重复选)或按条件(数字/文本/日期/前十项/平均)。1.16.0 */
+type ColumnFilter = { values: Set<string> } | { cond: FilterCondition }
 
 export interface ViewerControllerEls {
   canvas: HTMLCanvasElement
@@ -328,13 +329,21 @@ export class ViewerController {
   private findReplace = ''
   private findMatchCase = false
   private findWholeCell = false
-  private findHits: Cell[] = []
-  private findIndex = -1
+  private findScope: FindScope = 'sheet'
+  private findDirection: FindDirection = 'row'
+  private findLookIn: FindLookIn = 'value'
+  private findWildcard = false
+  private findHits: FindHit[] = [] // 跨表命中(工作簿范围含多表)
+  private findIndex = -1 // 全局命中下标(跨表)
+  /** 跨表跳转:切表后待定位的命中(rebuild 重跑查找后应用) */
+  private pendingFindFocus: { sheet: number; row: number; col: number } | null = null
+  /** WPS 查找和替换对话框(框架无关 DOM,三壳共用)。1.16.1 */
+  private findDialog = new FindReplaceDialogHost()
 
   // ---- 自动筛选态(仅作用于当前表) ----
-  private filterState = new Map<number, Set<string>>() // 列 → 允许值集合(缺省=未筛选)
+  private filterState = new Map<number, ColumnFilter>() // 列 → 按值/按条件筛选(缺省=未筛选)
+  private filterPopupHost = new FilterPopupHost()
   private filterOrigHidden = new Map<number, boolean>() // 行 → 原始 hidden(首次筛选前快照)
-  private filterPopup: FilterPopupState | null = null
 
   // ---- 排序态(仅作用于当前表;rebuild 时重置) ----
   private sortCol = -1
@@ -441,7 +450,10 @@ export class ViewerController {
     this.measure()
     this.overlays.build(sheet, this.renderer, this.view)
     this.render()
-    if (this.findQuery) this.recomputeFind() // 新表上重跑当前查找
+    if (this.findQuery) {
+      this.recomputeFind() // 新表上重跑当前查找(工作簿范围时命中集不变;工作表范围时换成新表命中)
+      this.resolvePendingFindFocus() // 跨表跳转:落位到目标命中
+    }
   }
 
   /** 立即绘制(取消挂起的 rAF)。绘制 + 定位叠加层 + 通知 tick。 */
@@ -681,6 +693,8 @@ export class ViewerController {
     this.protectWbDialog.dispose()
     this.allowRangesDialog.dispose()
     this.taskPane.dispose()
+    this.filterPopupHost.dispose()
+    this.findDialog.dispose()
     this.pivotDialog.dispose()
     this.pivotPanel.dispose()
     this.pasteConfigDialog.dispose()
@@ -2209,7 +2223,7 @@ export class ViewerController {
 
   // ====================== 查找 ======================
 
-  /** 查找状态快照(壳渲染 FindBar) */
+  /** 查找状态快照(壳渲染查找和替换对话框) */
   getFindState(): FindState {
     return {
       query: this.findQuery,
@@ -2218,88 +2232,172 @@ export class ViewerController {
       count: this.findHits.length,
       index: this.findIndex,
       replace: this.findReplace,
+      scope: this.findScope,
+      direction: this.findDirection,
+      lookIn: this.findLookIn,
+      wildcard: this.findWildcard,
     }
   }
 
-  setFindQuery(q: string): void {
-    this.findQuery = q
-    this.recomputeFind()
-  }
-  setFindMatchCase(b: boolean): void {
-    this.findMatchCase = b
-    this.recomputeFind()
-  }
-  setFindWholeCell(b: boolean): void {
-    this.findWholeCell = b
-    this.recomputeFind()
+  /** 「全部查找」结果列表(跨表命中:sheet 下标 + 表名 + 行列 + 显示值)。 */
+  getFindResults(): { sheet: number; sheetName: string; row: number; col: number; value: string }[] {
+    const wb = this.workbook
+    return this.findHits.map((h) => ({ ...h, sheetName: wb?.sheets[h.sheet]?.name ?? '' }))
   }
 
-  /** 重算命中并应用(query/选项变化时) */
+  setFindQuery(q: string): void { this.findQuery = q; this.recomputeFind() }
+  setFindMatchCase(b: boolean): void { this.findMatchCase = b; this.recomputeFind() }
+  setFindWholeCell(b: boolean): void { this.findWholeCell = b; this.recomputeFind() }
+  setFindScope(s: FindScope): void { this.findScope = s; this.recomputeFind() }
+  setFindDirection(d: FindDirection): void { this.findDirection = d; this.recomputeFind() }
+  setFindLookIn(l: FindLookIn): void { this.findLookIn = l; this.recomputeFind() }
+  setFindWildcard(b: boolean): void { this.findWildcard = b; this.recomputeFind() }
+
+  private findOptions() {
+    return {
+      query: this.findQuery, matchCase: this.findMatchCase, wholeCell: this.findWholeCell,
+      wildcard: this.findWildcard, scope: this.findScope, direction: this.findDirection, lookIn: this.findLookIn,
+    }
+  }
+
+  /** 重算命中并应用(query/选项变化时)。跨表命中,索引重置到第一处。 */
   private recomputeFind(): void {
-    const r = this.renderer
-    if (!r || !this.findQuery) {
+    if (!this.workbook || !this.renderer || !this.findQuery) {
       this.findHits = []
       this.findIndex = -1
-      r?.setFind([], -1)
-      this.hooks.onFindChange()
+      this.renderer?.setFind([], -1)
+      this.notifyFindChange()
       this.render()
       return
     }
-    this.findHits = r.searchCells(this.findQuery, { matchCase: this.findMatchCase, wholeCell: this.findWholeCell })
+    this.findHits = searchWorkbook(this.workbook, this.activeIndex, this.findOptions())
     this.findIndex = this.findHits.length ? 0 : -1
     this.applyFind()
   }
 
-  /** 把当前命中应用到渲染器 + 移动选区/滚动到视图 */
+  /** 查找态变化通知(壳 + 对话框计数刷新)。 */
+  private notifyFindChange(): void {
+    this.hooks.onFindChange()
+    this.findDialog.refresh()
+  }
+
+  /** 把当前活动表的命中应用到渲染器(高亮),并定位当前命中(必要时跨表跳转)。 */
   private applyFind(): void {
     const r = this.renderer
     if (!r) return
-    r.setFind(this.findHits, this.findIndex)
-    this.hooks.onFindChange()
-    const hit = this.findHits[this.findIndex]
-    if (hit) this.selectCell(hit.row, hit.col) // 移动选区 + 滚动到视图 + 重绘
+    const localHits = this.findHits.filter((h) => h.sheet === this.activeIndex).map((h) => ({ row: h.row, col: h.col }))
+    const cur = this.findHits[this.findIndex]
+    const localIdx = cur && cur.sheet === this.activeIndex
+      ? localHits.findIndex((h) => h.row === cur.row && h.col === cur.col)
+      : -1
+    r.setFind(localHits, localIdx)
+    this.notifyFindChange()
+    if (cur && cur.sheet === this.activeIndex) this.selectCell(cur.row, cur.col) // 移动选区 + 滚动 + 重绘
     else this.render()
+  }
+
+  /** 打开 WPS 查找和替换对话框(框架无关;三壳只转发)。tab 缺省 'find'。 */
+  openFindReplaceDialog(tab: 'find' | 'replace' = 'find'): void {
+    if (this.findDialog.isOpen()) { this.findDialog.refresh(); return }
+    this.findDialog.open({
+      editable: !!this.editCfg.editable,
+      initialTab: tab,
+      getState: () => this.getFindState(),
+      onQuery: (v) => this.setFindQuery(v),
+      onReplace: (v) => this.setFindReplace(v),
+      onMatchCase: (v) => this.setFindMatchCase(v),
+      onWholeCell: (v) => this.setFindWholeCell(v),
+      onWildcard: (v) => this.setFindWildcard(v),
+      onScope: (v) => this.setFindScope(v),
+      onDirection: (v) => this.setFindDirection(v),
+      onLookIn: (v) => this.setFindLookIn(v),
+      onFindNext: () => this.findNext(),
+      onFindPrev: () => this.findPrev(),
+      onFindAll: () => this.getFindResults(),
+      onGotoResult: (gi) => this.gotoFindHit(gi),
+      onReplaceOne: () => this.replaceCurrent(),
+      onReplaceAll: () => this.replaceAll(),
+      onClose: () => this.clearFind(),
+    })
+    this.hooks.onFindChange() // 让壳更新工具栏 active 态
+  }
+
+  isFindDialogOpen(): boolean { return this.findDialog.isOpen() }
+
+  /** 关闭对话框 + 清查找态。 */
+  closeFindReplaceDialog(): void {
+    this.findDialog.close()
+    this.clearFind()
+  }
+
+  /** 定位到第 gi 个全局命中;若在别的表 → 请求壳切表,rebuild 后由 pendingFindFocus 落位。 */
+  private focusHit(gi: number): void {
+    const hit = this.findHits[gi]
+    if (!hit) return
+    this.findIndex = gi
+    if (hit.sheet !== this.activeIndex) {
+      this.pendingFindFocus = { sheet: hit.sheet, row: hit.row, col: hit.col }
+      this.hooks.onActiveSheetChange?.(hit.sheet) // 壳切 activeSheet → 触发 rebuild
+    } else {
+      this.applyFind()
+    }
+  }
+
+  /** rebuild 重跑查找后调用:若有待定位命中且落在当前表,选中它。 */
+  private resolvePendingFindFocus(): void {
+    const pf = this.pendingFindFocus
+    if (!pf || pf.sheet !== this.activeIndex) return
+    this.pendingFindFocus = null
+    const gi = this.findHits.findIndex((h) => h.sheet === this.activeIndex && h.row === pf.row && h.col === pf.col)
+    if (gi >= 0) { this.findIndex = gi; this.applyFind() }
   }
 
   findNext(): void {
     if (!this.findHits.length) return
-    this.findIndex = (this.findIndex + 1) % this.findHits.length
-    this.applyFind()
+    this.focusHit((this.findIndex + 1) % this.findHits.length)
   }
   findPrev(): void {
     if (!this.findHits.length) return
-    this.findIndex = (this.findIndex - 1 + this.findHits.length) % this.findHits.length
-    this.applyFind()
+    this.focusHit((this.findIndex - 1 + this.findHits.length) % this.findHits.length)
   }
 
-  /** 关闭查找: 清 query + 命中(保留 matchCase/wholeCell 选项),清除高亮 */
+  /** 「全部查找」结果表点某行 → 跳到该命中。 */
+  gotoFindHit(gi: number): void {
+    if (gi >= 0 && gi < this.findHits.length) this.focusHit(gi)
+  }
+
+  /** 关闭查找: 清 query + 命中(保留选项),清除高亮 */
   clearFind(): void {
     this.findQuery = ''
     this.findHits = []
     this.findIndex = -1
+    this.pendingFindFocus = null
     this.renderer?.setFind([], -1)
-    this.hooks.onFindChange()
+    this.notifyFindChange()
     this.render()
   }
 
   // ====================== 替换(1.11.0,需 editable)======================
-  setFindReplace(text: string): void {
-    this.findReplace = text
-  }
+  // 替换作用于**活动表**(跨表命令栈批处理不支持,工作簿范围下也只替当前表);批注 lookIn 仅查不替。
+  setFindReplace(text: string): void { this.findReplace = text }
+
   /** 按当前查找选项把字符串里的命中换掉;无命中返 null。 */
   private replaceInString(s: string): string | null {
-    if (this.findWholeCell) {
-      const eq = this.findMatchCase ? s === this.findQuery : s.toLowerCase() === this.findQuery.toLowerCase()
-      return eq ? this.findReplace : null
+    // wholeCell 或通配符 → 整格替换;否则子串正则替换所有匹配
+    if (this.findWholeCell || this.findWildcard) {
+      const m = buildMatcher(this.findOptions())
+      return m && m(s) ? this.findReplace : null
     }
     const re = new RegExp(escapeRegExp(this.findQuery), this.findMatchCase ? 'g' : 'gi')
     return re.test(s) ? s.replace(re, this.findReplace) : null
   }
+
   /** 替换当前命中格(替换后重算命中并定位下一个);返回是否替换了。 */
   replaceCurrent(): boolean {
-    if (!this.editCfg.editable || !this.findQuery) return false
+    if (!this.editCfg.editable || !this.findQuery || this.findLookIn === 'comment') return false
     const hit = this.findHits[this.findIndex]
     if (!hit) return false
+    if (hit.sheet !== this.activeIndex) { this.findNext(); return false } // 替换仅限活动表
     if (!this.isCellEditable(hit.row, hit.col)) { this.findNext(); return false }
     const next = this.replaceInString(this.getCellEditString(hit.row, hit.col))
     if (next == null) { this.findNext(); return false }
@@ -2307,11 +2405,13 @@ export class ViewerController {
     this.recomputeFind() // 该格替换后可能不再命中 → 重算
     return true
   }
-  /** 全部替换;返回替换的格数(整体单次撤销)。 */
+
+  /** 全部替换(活动表);返回替换的格数(整体单次撤销)。 */
   replaceAll(): number {
-    const r = this.renderer
-    if (!this.editCfg.editable || !this.findQuery || !r) return 0
-    const hits = r.searchCells(this.findQuery, { matchCase: this.findMatchCase, wholeCell: this.findWholeCell })
+    const wb = this.workbook
+    if (!this.editCfg.editable || !this.findQuery || !wb || this.findLookIn === 'comment') return 0
+    // 只替活动表命中(scope=workbook 时其它表不动)
+    const hits = searchWorkbook(wb, this.activeIndex, { ...this.findOptions(), scope: 'sheet' })
     const cells: { row: number; col: number; value: CellValue }[] = []
     for (const h of hits) {
       if (!this.isCellEditable(h.row, h.col)) continue
@@ -2329,11 +2429,6 @@ export class ViewerController {
   /** 当前是否有列处于筛选中(工具栏「清除筛选」启用判断) */
   hasFilters(): boolean {
     return this.filterState.size > 0
-  }
-
-  /** 当前筛选浮层(壳渲染 FilterPopup) */
-  getFilterPopup(): FilterPopupState | null {
-    return this.filterPopup
   }
 
   /** 筛选数据区底行: 正常用 af.bottom;若 af 只含表头(bottom===top)则延伸到数据末行 */
@@ -2354,6 +2449,19 @@ export class ViewerController {
     return [...set].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
   }
 
+  /** 取一格喂给条件引擎的三元(显示文本 + 数值 + 日期 ms)。 */
+  private filterCellValue(row: number, col: number): FilterCellValue {
+    const text = this.renderer?.cellText(row, col) || ''
+    const raw = this.sheet ? getCellValue(this.sheet, row, col) : null
+    let num: number | null = null
+    let dateMs: number | null = null
+    if (typeof raw === 'number') num = raw
+    else if (raw instanceof Date) dateMs = raw.getTime()
+    if (num === null) { const t = text.replace(/,/g, '').trim(); if (t && /^-?\d+(\.\d+)?$/.test(t)) num = Number(t) }
+    if (dateMs === null && text) { const p = Date.parse(text); if (!isNaN(p)) dateMs = p }
+    return { text, num, dateMs }
+  }
+
   /** 重算筛选导致的隐藏行并应用到模型(行隐藏机制 → 几何归零) */
   private applyFilters(): void {
     const r = this.renderer
@@ -2364,13 +2472,27 @@ export class ViewerController {
     if (!this.filterOrigHidden.size) {
       for (let row = af.top + 1; row <= bottom; row++) this.filterOrigHidden.set(row, s.rows.get(row)?.hidden ?? false)
     }
+    // 预解析条件(前十项/平均 依整列数值折算成具体数字比较)
+    const resolvedConds = new Map<number, FilterCondition>()
+    for (const [col, f] of this.filterState) {
+      if ('cond' in f) {
+        let cond = f.cond
+        if (cond.type === 'top10' || cond.type === 'aboveAvg' || cond.type === 'belowAvg') {
+          const nums: number[] = []
+          for (let row = af.top + 1; row <= bottom; row++) { const n = this.filterCellValue(row, col).num; if (n !== null) nums.push(n) }
+          cond = resolveDynamicCondition(cond, nums)
+        }
+        resolvedConds.set(col, cond)
+      }
+    }
     for (let row = af.top + 1; row <= bottom; row++) {
       const orig = this.filterOrigHidden.get(row) ?? false
       let excluded = false
-      for (const [col, allowed] of this.filterState) {
-        if (!allowed.has(r.cellText(row, col) || BLANK)) {
-          excluded = true
-          break
+      for (const [col, f] of this.filterState) {
+        if ('values' in f) {
+          if (!f.values.has(r.cellText(row, col) || BLANK)) { excluded = true; break }
+        } else {
+          if (!matchesCondition(resolvedConds.get(col)!, this.filterCellValue(row, col))) { excluded = true; break }
         }
       }
       const hidden = orig || excluded
@@ -2435,50 +2557,64 @@ export class ViewerController {
     if (this.bubbleSig) { this.bubbleSig = ''; this.validationPrompt.hideInputBubble() }
   }
 
-  openFilterPopup(col: number): void {
+  /** 点表头筛选下拉 / 命令式:打开某列筛选浮层(WPS 式分页签:按内容 + 条件筛选;core DOM 三壳共用)。 */
+  openFilterPopup(col: number, initialTab: 'values' | 'condition' = 'values'): void {
     const r = this.renderer
     const s = this.sheet
     if (!r || !s?.autoFilterRange) return
     const rect = r.cellScreenRect(this.view, s.autoFilterRange.top, col)
-    let x = rect.x
-    let y = rect.y + rect.h
-    if (x + 228 > this.view.width) x = Math.max(0, this.view.width - 232)
-    if (y + 320 > this.view.height) y = Math.max(0, rect.y - 320)
-    this.filterPopup = {
-      col,
-      values: this.distinctColumnValues(col),
-      selected: this.filterState.has(col) ? [...this.filterState.get(col)!] : [],
-      x,
-      y,
-      sortDir: this.sortCol === col ? this.sortDir : null,
+    // 网格 CSS 坐标 → 视口坐标(浮层挂 body,position:fixed)
+    const ra = this.els.renderArea.getBoundingClientRect()
+    let x = ra.left + rect.x
+    let y = ra.top + rect.y + rect.h
+    if (typeof window !== 'undefined') {
+      if (x + 274 > window.innerWidth) x = Math.max(4, window.innerWidth - 278)
+      if (y + 360 > window.innerHeight) y = Math.max(4, ra.top + rect.y - 360)
     }
+    const values = this.distinctColumnValues(col)
+    const f = this.filterState.get(col)
+    this.filterPopupHost.show({
+      values,
+      selected: f && 'values' in f ? [...f.values] : [],
+      sortDir: this.sortCol === col ? this.sortDir : null,
+      colType: inferFilterColType(values),
+      currentCond: f && 'cond' in f ? f.cond : null,
+      condActive: !!(f && 'cond' in f),
+      x, y, initialTab,
+      onSort: (dir) => this.sortColumn(col, dir),
+      onApplyValues: (checked) => this.applyFilterValues(col, checked),
+      onApplyCondition: (cond) => this.applyFilterCondition(col, cond),
+      onClear: () => { this.filterState.delete(col); this.applyFilters() },
+      onClose: () => this.hooks.onFilterChange(),
+    })
     this.hooks.onFilterChange()
   }
 
   closeFilterPopup(): void {
-    if (!this.filterPopup) return
-    this.filterPopup = null
+    this.filterPopupHost.close()
     this.hooks.onFilterChange()
   }
 
-  /** 浮层「确定」: 勾选值落筛选态(全选=取消该列;子集=保留;空集=全隐藏)。 */
-  applyFilterSelection(checked: string[]): void {
-    const pop = this.filterPopup
-    if (!pop) return
-    const all = this.distinctColumnValues(pop.col)
-    if (checked.length >= all.length) this.filterState.delete(pop.col)
-    else this.filterState.set(pop.col, new Set(checked))
-    this.filterPopup = null
+  /** 「按内容」确定:勾选值落筛选态(全选=取消该列;子集=保留;空集=全隐藏)。 */
+  applyFilterValues(col: number, checked: string[]): void {
+    if (!this.sheet?.autoFilterRange) return
+    const all = this.distinctColumnValues(col)
+    if (checked.length >= all.length) this.filterState.delete(col)
+    else this.filterState.set(col, { values: new Set(checked) })
     this.applyFilters()
   }
 
-  /** 浮层「清除」: 取消该列筛选 */
-  clearFilterColumn(): void {
-    const pop = this.filterPopup
-    if (!pop) return
-    this.filterState.delete(pop.col)
-    this.filterPopup = null
+  /** 打开某列筛选浮层并直达「条件筛选」页(程序化 / 数据 tab 入口)。1.16.0 */
+  openFilterConditionDialog(col: number): void {
+    this.openFilterPopup(col, 'condition')
+  }
+  /** 设/清某列条件筛选(cond=null 清除该列筛选)。 */
+  applyFilterCondition(col: number, cond: FilterCondition | null): boolean {
+    if (!this.sheet?.autoFilterRange) return false
+    if (cond) this.filterState.set(col, { cond })
+    else this.filterState.delete(col)
     this.applyFilters()
+    return true
   }
 
   /** 清除当前表全部筛选 */
@@ -2501,7 +2637,7 @@ export class ViewerController {
     }
     this.filterOrigHidden.clear()
     this.filterState.clear()
-    this.filterPopup = null
+    this.filterPopupHost.close()
     this.hooks.onFilterChange()
   }
 
@@ -2509,7 +2645,7 @@ export class ViewerController {
   clearFilterState(): void {
     this.filterOrigHidden.clear()
     this.filterState.clear()
-    this.filterPopup = null
+    this.filterPopupHost.close()
     this.hooks.onFilterChange()
   }
 

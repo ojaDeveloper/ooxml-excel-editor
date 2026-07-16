@@ -73,7 +73,7 @@ import type { EditorResolver, CellEditorFactory } from '@/core/edit/editor-conte
 import { revokeImages } from '@/core/finalize'
 import type { ImageExportOptions, PdfExportOptions, PrintOptions } from '@/core/export'
 import type { ExportProgress } from '@/core/progress'
-import { ViewerController, type FindState, type TooltipState } from '@/core/viewer/controller'
+import { ViewerController, type TooltipState } from '@/core/viewer/controller'
 import { colIndexToLetters } from '@/core/layout/grid-metrics'
 import { getCellValue, getCellText, getSheetData, getRangeData, sheetToJSON, type ReadOptions } from '@/core/model/data-access'
 import { useExcelDocumentVue2 } from './use-excel-document'
@@ -580,11 +580,14 @@ export default defineComponent({
       else if (e.key === 'Escape') { e.preventDefault(); fbCancel() }
     }
 
-    // ---- 查找 / 筛选 ----
-    const findOpen = ref(false)
-    const findState = computed<FindState>(() => { void findVersion.value; return controllerRef.value?.getFindState() ?? { query: '', matchCase: false, wholeCell: false, count: 0, index: -1, replace: '' } })
-    function openFind() { findOpen.value = true }
-    function closeFind() { findOpen.value = false; controllerRef.value?.clearFind(); scrollerEl?.focus() }
+    // ---- 查找 / 筛选(1.16.1: 查找和替换对话框由 core DOM 渲染,壳只开/关 + 反映工具栏 active) ----
+    const findOpen = computed(() => { void findVersion.value; return !!controllerRef.value?.isFindDialogOpen() })
+    function openFind() { controllerRef.value?.openFindReplaceDialog('find') }
+    function toggleFind() {
+      const c = controllerRef.value
+      if (c?.isFindDialogOpen()) c.closeFindReplaceDialog()
+      else c?.openFindReplaceDialog('find')
+    }
     function toggleAutoFilter() { controllerRef.value?.toggleAutoFilter() }
     function onRootKeydown(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); openFind() }
@@ -732,6 +735,14 @@ export default defineComponent({
       getCalcMode: () => controllerRef.value?.getCalcMode() ?? 'auto',
       setCalcMode: (m: 'auto' | 'manual') => controllerRef.value?.setCalcMode(m),
       reapplyFilters: () => controllerRef.value?.reapplyFilters() ?? false,
+      toggleAutoFilter: () => controllerRef.value?.toggleAutoFilter(),
+      hasFilters: () => controllerRef.value?.hasFilters() ?? false,
+      clearAllFilters: () => controllerRef.value?.clearAllFilters(),
+      openFilterConditionDialog: (col: number) => controllerRef.value?.openFilterConditionDialog(col),
+      applyFilterCondition: (col: number, cond: any) => controllerRef.value?.applyFilterCondition(col, cond) ?? false,
+      openFindReplaceDialog: (tab?: 'find' | 'replace') => controllerRef.value?.openFindReplaceDialog(tab),
+      closeFindReplaceDialog: () => controllerRef.value?.closeFindReplaceDialog(),
+      isFindDialogOpen: () => !!controllerRef.value?.isFindDialogOpen(),
       openDataValidationDialog: (t?: any) => controllerRef.value?.openDataValidationDialog(t) ?? false,
       openRemoveDuplicatesDialog: () => controllerRef.value?.openRemoveDuplicatesDialog() ?? false,
       openTextToColumnsDialog: () => controllerRef.value?.openTextToColumnsDialog() ?? false,
@@ -905,7 +916,7 @@ export default defineComponent({
       if (styled) return styled
       switch (id) {
         case 'find':
-          return bi({ id, iconSvg: I('find'), label: '查找', title: '查找 (Ctrl+F)', active: findOpen.value, onClick: () => (findOpen.value ? closeFind() : openFind()) })
+          return bi({ id, iconSvg: I('find'), label: '查找', title: '查找和替换 (Ctrl+F)', active: findOpen.value, onClick: () => toggleFind() })
         case 'filter':
           return bi({ id, iconSvg: I('filter'), label: '筛选', title: '切换自动筛选', active: !!sheet?.autoFilterRange, onClick: toggleAutoFilter })
         case 'clear-filter':
@@ -1323,45 +1334,9 @@ export default defineComponent({
       }, s.name)))
     }
 
+    // 查找和替换浮层现由 core DOM(FindReplaceDialogHost)统一渲染,Vue2 壳不再各自实现
     function renderFindBar(): VNode | null {
-      if (!workbook.value || !findOpen.value) return null
-      const st = findState.value
-      const controller = controllerRef.value
-      const findRow = h('div', { key: 'find-row', class: 'ov-find-row' }, [
-        h('input', {
-          key: 'q',
-          attrs: { placeholder: '查找…', autofocus: true },
-          domProps: { value: st.query },
-          on: {
-            input: (e: Event) => controller?.setFindQuery((e.target as HTMLInputElement).value),
-            keydown: (e: KeyboardEvent) => {
-              if (e.key === 'Enter') e.shiftKey ? controller?.findPrev() : controller?.findNext()
-              else if (e.key === 'Escape') closeFind()
-            },
-          },
-        }),
-        h('span', { key: 'c', class: 'count' }, st.count ? `${st.index + 1}/${st.count}` : '无结果'),
-        h('button', { key: 'p', on: { click: () => controller?.findPrev() } }, '↑'),
-        h('button', { key: 'n', on: { click: () => controller?.findNext() } }, '↓'),
-        h('button', { key: 'x', on: { click: closeFind } }, '✕'),
-      ])
-      const rows: VNode[] = [findRow]
-      if (props.editable) {
-        rows.push(h('div', { key: 'rep-row', class: 'ov-find-row' }, [
-          h('input', {
-            key: 'r',
-            attrs: { placeholder: '替换为…' },
-            domProps: { value: st.replace },
-            on: {
-              input: (e: Event) => controller?.setFindReplace((e.target as HTMLInputElement).value),
-              keydown: (e: KeyboardEvent) => { if (e.key === 'Enter') controller?.replaceCurrent(); else if (e.key === 'Escape') closeFind() },
-            },
-          }),
-          h('button', { key: 'r1', class: 'ov-rep', attrs: { disabled: !st.count }, on: { click: () => controller?.replaceCurrent() } }, '替换'),
-          h('button', { key: 'ra', class: 'ov-rep', attrs: { disabled: !st.count }, on: { click: () => controller?.replaceAll() } }, '全部替换'),
-        ]))
-      }
-      return h('div', { key: 'findbar', class: 'ov-findbar' }, rows)
+      return null
     }
 
     function renderStatusBar(): VNode | null {

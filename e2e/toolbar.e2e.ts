@@ -26,9 +26,9 @@ test.describe('操作工具栏(可配置/可插件/响应式)', () => {
     const filterBtn = bar.getByRole('button', { name: /筛选/, exact: false }).first()
 
     await findBtn.click()
-    await expect(page.locator('.find-bar')).toBeVisible()
+    await expect(page.locator('.ooxml-finddlg')).toBeVisible()
     await findBtn.click()
-    await expect(page.locator('.find-bar')).toBeHidden()
+    await expect(page.locator('.ooxml-finddlg')).toBeHidden()
 
     await expect(filterBtn).toHaveClass(/active/) // 示例含 autofilter
     await filterBtn.click()

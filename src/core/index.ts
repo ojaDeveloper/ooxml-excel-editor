@@ -63,7 +63,6 @@ export type {
   Cell,
   TooltipState,
   FindState,
-  FilterPopupState,
   ViewerControllerEls,
   ViewerControllerHooks,
 } from './viewer/controller'

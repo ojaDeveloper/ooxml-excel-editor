@@ -251,21 +251,8 @@ export class CanvasRenderer {
   // ---------------- 查找 ----------------
   private findHits: { row: number; col: number }[] = []
   private findCurrent = -1
-  /** 扫描非空单元格,返回命中的格(按阅读顺序: 先行后列) */
-  searchCells(query: string, opts: { matchCase?: boolean; wholeCell?: boolean } = {}): { row: number; col: number }[] {
-    if (!query) return []
-    const q = opts.matchCase ? query : query.toLowerCase()
-    const out: { row: number; col: number }[] = []
-    for (const cell of this.sheet.cells.values()) {
-      if (cell.type === 'empty') continue
-      let text = this.cellText(cell.row, cell.col)
-      if (!text) continue
-      if (!opts.matchCase) text = text.toLowerCase()
-      if (opts.wholeCell ? text === q : text.includes(q)) out.push({ row: cell.row, col: cell.col })
-    }
-    out.sort((a, b) => a.row - b.row || a.col - b.col)
-    return out
-  }
+  // 查找匹配逻辑 1.16.1 起移到框架无关 find-engine.ts(支持范围/方向/查找范围/通配符);
+  // 渲染器只保留高亮绘制(setFind + drawFind),控制器把当前表命中喂进来。
   /** 设置高亮命中集 + 当前项(供 drawFind 绘制) */
   setFind(hits: { row: number; col: number }[], current: number): void {
     this.findHits = hits

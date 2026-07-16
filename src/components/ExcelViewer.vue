@@ -23,7 +23,7 @@ import type { ViewerTheme } from '@/core/render/theme'
 import { useExcelDocument } from '@/composables/useExcelDocument'
 import { CanvasRenderer, type ViewState } from '@/core/render/canvas-renderer'
 import { colIndexToLetters } from '@/core/layout/grid-metrics'
-import { ViewerController, type ContextMenuBeforePayload, type ContextMenuShowPayload, type ContextMenuTransform, type TooltipState, type FindState } from '@/core/viewer/controller'
+import { ViewerController, type ContextMenuBeforePayload, type ContextMenuShowPayload, type ContextMenuTransform, type TooltipState } from '@/core/viewer/controller'
 import type { EditableTarget, EditConfig } from '@/core/edit/types'
 import type { PasteBehavior } from '@/core/edit/paste-behavior'
 import { DEFAULT_PASTE_BEHAVIOR } from '@/core/edit/paste-behavior'
@@ -37,8 +37,6 @@ import type { XlsxExportOptions } from '@/core/export/xlsx-writer'
 import ViewerToolbar from './ViewerToolbar.vue'
 import SheetTabs from './SheetTabs.vue'
 import ExportDialog from './ExportDialog.vue'
-import FindBar from './FindBar.vue'
-import FilterPopup from './FilterPopup.vue'
 import ActionToolbar from './ActionToolbar.vue'
 import RibbonBar from './RibbonBar.vue'
 import ExportProgressOverlay from './ExportProgressOverlay.vue'
@@ -788,22 +786,15 @@ function reportExportError(e: unknown) {
   if (typeof window !== 'undefined' && window.alert) window.alert(msg)
 }
 
-// ---- 查找(状态/逻辑在 ViewerController) ----
-const findOpen = ref(false) // 纯 UI: FindBar 是否展开
-const findVersion = ref(0) // 控制器 onFindChange 回调 +1
-const findState = computed<FindState>(() => {
-  void findVersion.value
-  return controller?.getFindState() ?? { query: '', matchCase: false, wholeCell: false, count: 0, index: -1, replace: '' }
-})
-function openFind() {
-  findOpen.value = true
+// ---- 查找(1.16.1: WPS 查找和替换对话框由 core DOM 渲染,壳只开/关 + 反映工具栏 active) ----
+const findVersion = ref(0) // 控制器 onFindChange 回调 +1(驱动工具栏 active)
+const findOpen = computed(() => { void findVersion.value; return !!controller?.isFindDialogOpen() })
+function openFind() { controller?.openFindReplaceDialog('find') }
+function toggleFind() {
+  if (controller?.isFindDialogOpen()) controller.closeFindReplaceDialog()
+  else controller?.openFindReplaceDialog('find')
 }
-function closeFind() {
-  findOpen.value = false
-  controller?.clearFind()
-  scrollerEl.value?.focus()
-}
-/** 根容器捕获 Ctrl/Cmd+F → 打开查找(替代浏览器原生查找) */
+/** 根容器捕获 Ctrl/Cmd+F → 打开查找和替换对话框(替代浏览器原生查找) */
 function onRootKeydown(e: KeyboardEvent) {
   if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
     e.preventDefault()
@@ -813,10 +804,6 @@ function onRootKeydown(e: KeyboardEvent) {
 
 // ---- 自动筛选(状态/逻辑在 ViewerController) ----
 const filterVersion = ref(0) // 控制器 onFilterChange 回调 +1
-const filterPopup = computed(() => {
-  void filterVersion.value
-  return controller?.getFilterPopup() ?? null
-})
 function toggleAutoFilter() {
   controller?.toggleAutoFilter()
 }
@@ -938,6 +925,14 @@ const viewerApi: ViewerApi = {
   getCalcMode: () => controller?.getCalcMode() ?? 'auto',
   setCalcMode: (m) => controller?.setCalcMode(m),
   reapplyFilters: () => controller?.reapplyFilters() ?? false,
+  toggleAutoFilter: () => controller?.toggleAutoFilter(),
+  hasFilters: () => controller?.hasFilters() ?? false,
+  clearAllFilters: () => controller?.clearAllFilters(),
+  openFilterConditionDialog: (col) => controller?.openFilterConditionDialog(col),
+  applyFilterCondition: (col, cond) => controller?.applyFilterCondition(col, cond) ?? false,
+  openFindReplaceDialog: (tab) => controller?.openFindReplaceDialog(tab),
+  closeFindReplaceDialog: () => controller?.closeFindReplaceDialog(),
+  isFindDialogOpen: () => !!controller?.isFindDialogOpen(),
   openDataValidationDialog: (t) => controller?.openDataValidationDialog(t) ?? false,
   openRemoveDuplicatesDialog: () => controller?.openRemoveDuplicatesDialog() ?? false,
   openTextToColumnsDialog: () => controller?.openTextToColumnsDialog() ?? false,
@@ -1123,9 +1118,9 @@ function builtinTool(id: string): ResolvedToolbarItem | null {
         id,
         iconSvg: I('find'),
         label: '查找',
-        title: '查找 (Ctrl+F)',
+        title: '查找和替换 (Ctrl+F)',
         active: findOpen.value,
-        onClick: () => (findOpen.value ? closeFind() : openFind()),
+        onClick: () => toggleFind(),
       })
     case 'filter':
       return bi({
@@ -1617,38 +1612,9 @@ watch([renderTick, normalizedPlugins], renderPluginOverlays, { flush: 'post' })
         <div class="spacer" ref="spacerEl" />
       </div>
 
-      <FindBar
-        v-if="findOpen && workbook"
-        :query="findState.query"
-        :match-count="findState.count"
-        :current="findState.index"
-        :match-case="findState.matchCase"
-        :whole-cell="findState.wholeCell"
-        :editable="!!props.editable"
-        :replace="findState.replace"
-        @update:query="controller?.setFindQuery($event)"
-        @update:match-case="controller?.setFindMatchCase($event)"
-        @update:whole-cell="controller?.setFindWholeCell($event)"
-        @update:replace="controller?.setFindReplace($event)"
-        @next="controller?.findNext()"
-        @prev="controller?.findPrev()"
-        @replace-one="controller?.replaceCurrent()"
-        @replace-all="controller?.replaceAll()"
-        @close="closeFind"
-      />
+      <!-- 查找和替换浮层现由 core DOM(FindReplaceDialogHost)统一渲染,三壳不再各自实现 -->
 
-      <FilterPopup
-        v-if="filterPopup"
-        :values="filterPopup.values"
-        :selected="filterPopup.selected"
-        :x="filterPopup.x"
-        :y="filterPopup.y"
-        :sort-dir="filterPopup.sortDir"
-        @apply="controller?.applyFilterSelection($event)"
-        @clear="controller?.clearFilterColumn()"
-        @close="controller?.closeFilterPopup()"
-        @sort="(dir) => { const c = filterPopup?.col; controller?.closeFilterPopup(); if (c != null) controller?.sortColumn(c, dir) }"
-      />
+      <!-- 筛选浮层现由 core DOM(FilterPopupHost)统一渲染,三壳不再各自实现 -->
 
       <!-- 分层 UI: 消费方在格子上叠自己的组件,用 rectOf 定位、tick 触发跟随 -->
       <div class="ov-slot">

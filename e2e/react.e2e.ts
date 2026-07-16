@@ -42,14 +42,14 @@ test.describe('React 壳 e2e(与 Vue 共用 core: 渲染/选区/查找/数据/�
     await page.mouse.up()
     await expect(page.locator('.rxl-formula-bar .addr')).not.toHaveText('—')
 
-    // 2) Ctrl+F 打开查找,命中计数
+    // 2) Ctrl+F 打开查找和替换对话框(core DOM),无结果计数
     await scroller.click()
     await page.keyboard.press('Control+f')
-    const find = page.locator('.rxl-findbar')
+    const find = page.locator('.ooxml-finddlg')
     await expect(find).toBeVisible()
-    await find.locator('input').fill('zz不存在zz')
-    await expect(find.locator('.count')).toHaveText('无结果')
-    await find.locator('input').press('Escape')
+    await find.locator('[data-q]').fill('zz不存在zz')
+    await expect(find.locator('[data-count]')).toHaveText('无结果')
+    await find.locator('[data-q]').press('Escape')
     await expect(find).toBeHidden()
 
     // 3) 数据读取 API(命令式句柄)可用,且与渲染一致

@@ -40,18 +40,18 @@ test.describe('排序 e2e(筛选下拉 升序/降序 → 行重排)', () => {
 
     // 升序
     await clickFilterButton(page, 1, PRICE_COL)
-    await expect(page.locator('.filter-pop')).toBeVisible()
-    await page.locator('.filter-pop .sort button').filter({ hasText: '升序' }).click()
-    await expect(page.locator('.filter-pop')).toBeHidden()
+    await expect(page.locator('.ooxml-filterpop')).toBeVisible()
+    await page.locator('.ooxml-filterpop [data-sort="asc"]').click()
+    await expect(page.locator('.ooxml-filterpop')).toBeHidden()
     const asc = await prices()
     expect(asc).toEqual([...asc].sort((a, b) => a - b)) // 已升序
     expect([...asc].sort((a, b) => a - b)).toEqual(origSet) // 集合不变
 
     // 降序
     await clickFilterButton(page, 1, PRICE_COL)
-    await expect(page.locator('.filter-pop')).toBeVisible()
-    await page.locator('.filter-pop .sort button').filter({ hasText: '降序' }).click()
-    await expect(page.locator('.filter-pop')).toBeHidden()
+    await expect(page.locator('.ooxml-filterpop')).toBeVisible()
+    await page.locator('.ooxml-filterpop [data-sort="desc"]').click()
+    await expect(page.locator('.ooxml-filterpop')).toBeHidden()
     const desc = await prices()
     expect(desc).toEqual([...asc].reverse()) // 正好反序
 

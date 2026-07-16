@@ -42,23 +42,42 @@ test.describe('筛选 e2e(自动筛选下拉 → 隐藏行)', () => {
     const before = await spacerH(page)
 
     await clickFilterButton(page, 1, 0)
-    const pop = page.locator('.filter-pop')
+    const pop = page.locator('.ooxml-filterpop')
     await expect(pop).toBeVisible()
 
-    // 列出了去重值(5 个产品)
-    const rowCount = await pop.locator('.list .row').count()
+    // 「按内容」页列出了去重值(≥2 个)
+    const rowCount = await pop.locator('[data-list] input[type=checkbox]').count()
     expect(rowCount).toBeGreaterThanOrEqual(2)
 
     // 取消勾选第一个值 → 确定 → 该行被隐藏(spacer 变矮)
-    await pop.locator('.list .row input[type=checkbox]').first().uncheck()
+    await pop.locator('[data-list] input[type=checkbox]').first().uncheck()
     await pop.getByRole('button', { name: '确定' }).click()
     await expect(pop).toBeHidden()
     await expect.poll(() => spacerH(page)).toBeLessThan(before)
 
     // 重新打开 → 清除筛选 → 恢复原高度
     await clickFilterButton(page, 1, 0)
-    await expect(page.locator('.filter-pop')).toBeVisible()
-    await page.locator('.filter-pop').getByRole('button', { name: '清除筛选' }).click()
+    await expect(page.locator('.ooxml-filterpop')).toBeVisible()
+    await page.locator('.ooxml-filterpop').getByRole('button', { name: '清除筛选' }).click()
     await expect.poll(() => spacerH(page)).toBe(before)
+  })
+
+  // 回归:WPS 式「搜索框输入 → 直接确定」应筛到搜索结果(此前 bug:旧勾选=全选态残留 → 确定不筛)
+  test('搜索缩小值列表 → 直接确定 → 只保留匹配值(不需手动改勾选)', async ({ page }) => {
+    await loadSample(page)
+    const before = await spacerH(page)
+
+    await clickFilterButton(page, 1, 0)
+    const pop = page.locator('.ooxml-filterpop')
+    await expect(pop).toBeVisible()
+
+    // 产品列含「机械键盘」「耳机」等;搜索「机」缩小到匹配项,不动任何复选框,直接确定
+    await pop.locator('[data-search]').fill('机')
+    const shownAfter = await pop.locator('[data-list] input[type=checkbox]').count()
+    expect(shownAfter).toBeGreaterThanOrEqual(1)
+    await pop.getByRole('button', { name: '确定' }).click()
+    await expect(pop).toBeHidden()
+    // 应真的筛掉了不含「机」的行(spacer 变矮),而不是"确定没反应"
+    await expect.poll(() => spacerH(page), '搜索+确定应应用筛选').toBeLessThan(before)
   })
 })

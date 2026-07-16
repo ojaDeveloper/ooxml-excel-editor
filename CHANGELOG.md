@@ -2,6 +2,34 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.16.1] - 2026-07-16
+
+> **查找和替换 WPS 1:1 深化** —— 内联查找栏升级为 **WPS 式「查找和替换」对话框**(框架无关 core DOM,三壳共用一份;模态脱浮动、标题栏可拖动、不遮网格)。查找/替换 双分页签 + 完整选项(范围 工作表/工作簿、搜索 按行/按列、查找范围 值/公式/批注、区分大小写、单元格匹配、通配符)+「全部查找」结果表。
+
+### 新增 — 查找引擎(框架无关)
+
+- **`core/viewer/find-engine.ts`**(纯模型层,不依赖渲染器):`buildMatcher`(区分大小写 / 单元格匹配 / 通配符 `* ? ~`)、`cellMatchText`(按 lookIn 取 值=显示文本 / 公式=`=公式` / 批注=comment 文本)、`searchWorkbook`(scope=sheet/workbook、direction=row/col 排序,产出**跨表命中** `FindHit[]` 带 sheet 下标 + 显示值)。因文本全走模型层 `getCellText` / `cell.formula` / `cell.comment`,**对非活动表也能搜**(工作簿范围)。11 单测。
+- 渲染器 `searchCells` 匹配逻辑移出 → 只保留高亮绘制(`setFind` + `drawFind`);控制器把**当前活动表**命中喂进渲染器,`drawFind` 只高亮当前表。
+
+### 新增 — 控制器 / 状态
+
+- `FindState` 扩展:`scope`('sheet'|'workbook')、`direction`('row'|'col')、`lookIn`('value'|'formula'|'comment')、`wildcard`。新 setter `setFindScope/Direction/LookIn/Wildcard`。
+- 跨表命中导航:`findNext/findPrev` 跨表(切表用 `onActiveSheetChange` 请求壳切表 + `pendingFindFocus` 在 rebuild 重跑查找后落位)。
+- `getFindResults()`(全部查找结果:sheet 下标 + 表名 + 行列 + 显示值)、`gotoFindHit(gi)`(结果表点击跳转)。
+- **替换**作用于**活动表**(跨表命令栈批处理不支持;工作簿范围下也只替当前表),`lookIn=comment` 仅查不替;`replaceInString` 支持通配符/单元格匹配整格替换 + 子串正则替换。
+
+### 新增 — WPS 查找和替换对话框(core DOM,三壳共用)
+
+- **`core/viewer/find-replace-dialog-host.ts`**:双分页签「查找 / 替换」(替换页仅 editable);查找内容 / 替换为 输入;选项区(范围 / 搜索 / 查找范围 三下拉 + 区分大小写 / 单元格匹配 / 通配符 三复选);计数「第 x 个,共 N 个 / 无结果」;按钮 全部查找 / 查找上一个 / 查找下一个 / 替换 / 全部替换;**「全部查找」结果表**(工作表 · 单元格 · 值,点行跳转,替换后自动刷新)。`position:fixed` 浮动、**标题栏可拖动**、Esc 关闭(焦点在对话框内时)。
+- 控制器 `openFindReplaceDialog(tab?)` / `closeFindReplaceDialog()` / `isFindDialogOpen()`;`ViewerApi` + 三壳句柄(Vue3 `defineExpose` viewerApi / React `ExcelViewerHandle` / Vue2)全绑定。
+- **三壳接入**:移除各自内联查找栏(Vue3 `FindBar.vue` 删除、React 内联 `rxl-findbar` / Vue2 `ov-findbar` 移除 + 死 CSS 清理);工具栏「查找」按钮 + Ctrl/⌘+F 改开这一 core 对话框。**一次落地即三壳视觉/交互 1:1。**
+- 暂缓(未做):**格式查找/替换**(按字体/填充/边框匹配);批注**替换**(仅查);跨表**替换**。
+
+### 测试
+
+- 单测 `find-engine.test.ts`(11):matcher 各选项 / 通配符 / cellMatchText / searchWorkbook 范围+方向+显示值。
+- e2e 重写:`find.e2e.ts`(计数 / 无结果 / 上下导航 / 全部查找结果表点击跳转 / 通配符 / Esc + 三壳打开同一 core 对话框)、`find-replace.e2e.ts`(三壳:替换页 全部替换 + undo)。选择器改 `.ooxml-finddlg`。
+
 ## [1.16.0] - 2026-07-10
 
 > **WPS 式分组 Ribbon(工具板块)** —— 1:1 复刻 WPS 排版:选项卡 → 命名子组 → 大/小按钮混排 + 组名在底 + 组间竖分隔 + 小按钮严格两行。含**统一设置面板** + **板块布局持久化** + **一大批新工具**(把 core 已有能力接成按钮 + 少量新 core 能力)。三壳(Vue3/React/Vue2)1:1。
@@ -15,6 +43,16 @@
 - **删除重复项**:框架无关 [`remove-duplicates-dialog-host.ts`](./src/core/viewer/remove-duplicates-dialog-host.ts)(按哪些列判重 + 数据含标题)。`edit.removeDuplicates(range, keyCols, hasHeader)`:按 keyCols 组合判重、保留首次、降序删重复行,cloneWorkbook 单次撤销。工具 `remove-duplicates`。
 - **文本分列**:框架无关 [`text-to-columns-dialog-host.ts`](./src/core/viewer/text-to-columns-dialog-host.ts)(制表/逗号/分号/空格/自定义)。`edit.textToColumns(range, delimiter)`:单列每格按分隔符拆分写入本行右侧列(向右覆盖,同 Excel 默认),cloneWorkbook 单次撤销。工具 `text-to-columns`。
 - 仍未做(我们没有,已置灰/省略):分类汇总·创建组/分级显示(outline)·数据对比·合并计算·获取数据/全部刷新/股票·智能分析/数据校对/AI 分析/查找录入/数据查询。措辞对外中性。
+
+### 新增 — 条件筛选(数字/文本/日期 + 前十项 + 高于/低于平均值)+ 统一筛选浮层(三壳共用 core DOM)
+
+- **条件筛选引擎**(框架无关 [`core/viewer/filter-engine.ts`](./src/core/viewer/filter-engine.ts)):`FilterCondition` 支持 **数字**(=/≠/>/≥/</≤/介于/不介于)、**文本**(包含/不包含/开头是/结尾是/等于/不等于)、**日期**(早于/晚于/介于)、**前十项**(最大/最小 × 项/百分比 × n)、**高于平均值** / **低于平均值**。`inferFilterColType(values)` 按多数(≥60%)推断列类型;`resolveDynamicCondition` 把前十项/平均值折算成具体数值门槛(基于该列全部数值);`matchesCondition(cond, cell)` 单格判定。8 单测。
+- **筛选态双路**:控制器 `filterState: Map<col, {values}|{cond}>`,`applyFilters()` 每列按"按值集合"或"按条件"两路各自命中;条件筛选与按值筛选**互斥**(同列后设覆盖先设)。
+- **★ 统一筛选浮层 [`filter-popup-host.ts`](./src/core/viewer/filter-popup-host.ts)(框架无关 core DOM,三壳共用)**:**WPS 式分页签**布局 —— 顶部 `[按内容]`(值复选,带搜索 + 全选)/ `[数字·文本·日期 筛选]`(条件表单)+ `清除筛选`;上方 升序/降序。值列表**长值横向滚动、不截断**(对齐 WPS)。定位用视口坐标 `position:fixed`(挂 `document.body`,DPR 安全,由 `renderArea.getBoundingClientRect()` 换算)。**此件取代原来 Vue3 `FilterPopup.vue` / React 内联 `FilterPopup` 各自实现** —— 消除三壳漂移、**补齐此前完全缺失的 Vue 2 筛选浮层**,一次落地即三壳视觉/交互 1:1。
+- **编程 API**:`toggleAutoFilter()` / `hasFilters()` / `clearAllFilters()` / `openFilterConditionDialog(col)` / `applyFilterCondition(col, cond|null)`,`ViewerApi` + 三壳句柄(Vue3 `defineExpose` viewerApi / React `ExcelViewerHandle` / Vue2)全绑定。
+- 移除公共导出 `FilterPopupState` 类型(浮层内聚进 core,壳不再渲染它)。**按颜色筛选**暂缓(未做)。
+- **修复「搜索框缩小值列表 → 直接确定 → 却没筛」**:对齐 WPS/Excel —— 搜索激活时 `确定` 应用 `搜索结果 ∩ 已勾选`(而非残留的全量勾选,此前"全选"默认态使 checked=全部 → 等于不筛)。「(全选)」在搜索时改标「(全选搜索结果)」,仅作用于可见匹配项。无搜索时 `shown=全部值`,行为与旧版等价(零回归)。`filter.e2e.ts` 加"搜索+确定"回归用例。
+- e2e:[`filter-condition.e2e.ts`](./e2e/filter-condition.e2e.ts) 三壳(Vue3/React/Vue2)各跑数字>门槛 / 前十项 / 高于平均 / 清除还原;`filter.e2e.ts` / `sort.e2e.ts` 选择器改 `.ooxml-filterpop`。
 
 ### 新增 — 审阅选项卡(批注导航/显示 + 单元格锁定 + 工作表/工作簿保护 + 允许编辑区域)
 

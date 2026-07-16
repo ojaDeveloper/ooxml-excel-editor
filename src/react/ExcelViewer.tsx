@@ -227,6 +227,14 @@ export interface ExcelViewerHandle {
   setEditableTargets: (targets: EditableTarget | EditableTarget[] | undefined) => void
   getEditableTargets: () => EditableTarget | EditableTarget[] | undefined
   sortActiveColumn: (dir: 'asc' | 'desc') => boolean
+  toggleAutoFilter: ViewerApi['toggleAutoFilter']
+  hasFilters: ViewerApi['hasFilters']
+  clearAllFilters: ViewerApi['clearAllFilters']
+  openFilterConditionDialog: ViewerApi['openFilterConditionDialog']
+  applyFilterCondition: ViewerApi['applyFilterCondition']
+  openFindReplaceDialog: ViewerApi['openFindReplaceDialog']
+  closeFindReplaceDialog: ViewerApi['closeFindReplaceDialog']
+  isFindDialogOpen: ViewerApi['isFindDialogOpen']
   createPivotTable: ViewerApi['createPivotTable']
   createPivotTableFromSelection: ViewerApi['createPivotTableFromSelection']
   openPivotTableDialog: ViewerApi['openPivotTableDialog']
@@ -377,7 +385,6 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
     e.target.value = ''
   }
   const displayFileName = props.fileName || (props.workbook ? 'JSON 数据' : workbook?.sheets[0]?.name || '')
-  const [findOpen, setFindOpen] = useState(false)
   const [activeSectionId, setActiveSectionId] = useState('')
   const effectivePersistKey = props.ribbonPersistKey === null ? null : props.ribbonPersistKey || RIBBON_STORAGE_PREFIX
   const [ribbonUserState, setRibbonUserState] = useState<RibbonUserState | null>(() => (effectivePersistKey ? loadRibbonState(effectivePersistKey) : null))
@@ -792,6 +799,14 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
       setEditableTargets: (targets) => controllerRef.current?.setEditableTargets(targets),
       getEditableTargets: () => controllerRef.current?.getEditableTargets(),
       sortActiveColumn: (dir) => controllerRef.current?.sortActiveColumn(dir) ?? false,
+      toggleAutoFilter: () => controllerRef.current?.toggleAutoFilter(),
+      hasFilters: () => controllerRef.current?.hasFilters() ?? false,
+      clearAllFilters: () => controllerRef.current?.clearAllFilters(),
+      openFilterConditionDialog: (col) => controllerRef.current?.openFilterConditionDialog(col),
+      applyFilterCondition: (col, cond) => controllerRef.current?.applyFilterCondition(col, cond) ?? false,
+      openFindReplaceDialog: (tab) => controllerRef.current?.openFindReplaceDialog(tab),
+      closeFindReplaceDialog: () => controllerRef.current?.closeFindReplaceDialog(),
+      isFindDialogOpen: () => !!controllerRef.current?.isFindDialogOpen(),
       createPivotTable: (opts) => controllerRef.current?.createPivotTable(opts) ?? false,
       createPivotTableFromSelection: (opts) => controllerRef.current?.createPivotTableFromSelection(opts) ?? false,
       openPivotTableDialog: () => controllerRef.current?.openPivotTableDialog() ?? false,
@@ -987,6 +1002,14 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
     getCalcMode: () => controllerRef.current?.getCalcMode() ?? 'auto',
     setCalcMode: (m) => controllerRef.current?.setCalcMode(m),
     reapplyFilters: () => controllerRef.current?.reapplyFilters() ?? false,
+    toggleAutoFilter: () => controllerRef.current?.toggleAutoFilter(),
+    hasFilters: () => controllerRef.current?.hasFilters() ?? false,
+    clearAllFilters: () => controllerRef.current?.clearAllFilters(),
+    openFilterConditionDialog: (col) => controllerRef.current?.openFilterConditionDialog(col),
+    applyFilterCondition: (col, cond) => controllerRef.current?.applyFilterCondition(col, cond) ?? false,
+    openFindReplaceDialog: (tab) => controllerRef.current?.openFindReplaceDialog(tab),
+    closeFindReplaceDialog: () => controllerRef.current?.closeFindReplaceDialog(),
+    isFindDialogOpen: () => !!controllerRef.current?.isFindDialogOpen(),
     openDataValidationDialog: (t) => controllerRef.current?.openDataValidationDialog(t) ?? false,
     openRemoveDuplicatesDialog: () => controllerRef.current?.openRemoveDuplicatesDialog() ?? false,
     openTextToColumnsDialog: () => controllerRef.current?.openTextToColumnsDialog() ?? false,
@@ -1162,17 +1185,17 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.plugins])
 
-  // ---- 根容器 Ctrl/Cmd+F 打开查找 ----
+  // ---- 根容器 Ctrl/Cmd+F 打开查找和替换对话框(core DOM 渲染) ----
   const onRootKeyDown = (e: React.KeyboardEvent) => {
     if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
       e.preventDefault()
-      setFindOpen(true)
+      controllerRef.current?.openFindReplaceDialog('find')
     }
   }
-  const closeFind = () => {
-    setFindOpen(false)
-    controllerRef.current?.clearFind()
-    scrollerRef.current?.focus()
+  const toggleFind = () => {
+    const c = controllerRef.current
+    if (c?.isFindDialogOpen()) c.closeFindReplaceDialog()
+    else c?.openFindReplaceDialog('find')
   }
 
   const onScroll = () => {
@@ -1226,7 +1249,6 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
       ? `${colIndexToLetters(selection.left)}${selection.top + 1}:${colIndexToLetters(selection.right)}${selection.bottom + 1}`
       : ''
   const stats = controller?.getSelectionStats() ?? null // 多选时跨区聚合(1.13.0)
-  const findState = controller?.getFindState() ?? { query: '', matchCase: false, wholeCell: false, count: 0, index: -1, replace: '' }
 
   // ---- 工具栏配置 (1:1 跟 Vue 3 SFC builtinTool / resolveItem / resolvedToolbar) ----
   const I = (name: string) => TOOLBAR_ICONS[name]
@@ -1250,7 +1272,7 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
     const styled = buildStyleTool(id, { controller: ctrl, editable: !!props.editable, hasSelection: !!selection })
     if (styled) return styled
     switch (id) {
-      case 'find': return bi({ id, iconSvg: I('find'), label: '查找', title: '查找 (Ctrl+F)', active: findOpen, onClick: () => (findOpen ? closeFind() : setFindOpen(true)) })
+      case 'find': return bi({ id, iconSvg: I('find'), label: '查找', title: '查找和替换 (Ctrl+F)', active: !!controllerRef.current?.isFindDialogOpen(), onClick: () => toggleFind() })
       case 'filter': return bi({ id, iconSvg: I('filter'), label: '筛选', title: '切换自动筛选', active: !!sheet?.autoFilterRange, onClick: () => ctrl?.toggleAutoFilter() })
       case 'clear-filter': return bi({ id, iconSvg: I('clear-filter'), label: '清除筛选', title: '清除当前表全部筛选', disabled: !ctrl?.hasFilters(), onClick: () => ctrl?.clearAllFilters() })
       case 'sort': {
@@ -1449,7 +1471,6 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
       ))}
     </div>
   )
-  const filterPopup = controller?.getFilterPopup() ?? null
   const tooltip = tooltipRef.current
   const visibleSheets = workbook ? workbook.sheets.map((s, i) => ({ s, i })).filter(({ s }) => s.state === 'visible') : []
 
@@ -1677,57 +1698,9 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
         {/* 单元格编辑器层(E2):CellEditorHost 挂载 */}
         <div className="rxl-editor-slot" ref={editorSlotRef} />
 
-        {findOpen && workbook && (
-          <div className="rxl-findbar">
-            <div className="rxl-find-row">
-              <input
-                autoFocus
-                placeholder="查找…"
-                value={findState.query}
-                onChange={(e) => controllerRef.current?.setFindQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') (e.shiftKey ? controllerRef.current?.findPrev() : controllerRef.current?.findNext())
-                  else if (e.key === 'Escape') closeFind()
-                }}
-              />
-              <span className="count">{findState.count ? `${findState.index + 1}/${findState.count}` : '无结果'}</span>
-              <button onClick={() => controllerRef.current?.findPrev()}>↑</button>
-              <button onClick={() => controllerRef.current?.findNext()}>↓</button>
-              <button onClick={closeFind}>✕</button>
-            </div>
-            {props.editable && (
-              <div className="rxl-find-row">
-                <input
-                  placeholder="替换为…"
-                  value={findState.replace}
-                  onChange={(e) => controllerRef.current?.setFindReplace(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') controllerRef.current?.replaceCurrent(); else if (e.key === 'Escape') closeFind() }}
-                />
-                <button className="rxl-rep" disabled={!findState.count} onClick={() => controllerRef.current?.replaceCurrent()}>替换</button>
-                <button className="rxl-rep" disabled={!findState.count} onClick={() => controllerRef.current?.replaceAll()}>全部替换</button>
-              </div>
-            )}
-          </div>
-        )}
+        {/* 查找和替换浮层现由 core DOM(FindReplaceDialogHost)统一渲染,三壳不再各自实现 */}
 
-        {filterPopup && (
-          <FilterPopup
-            key={filterPopup.col}
-            values={filterPopup.values}
-            selected={filterPopup.selected}
-            x={filterPopup.x}
-            y={filterPopup.y}
-            sortDir={filterPopup.sortDir}
-            onApply={(checked) => controllerRef.current?.applyFilterSelection(checked)}
-            onClear={() => controllerRef.current?.clearFilterColumn()}
-            onClose={() => controllerRef.current?.closeFilterPopup()}
-            onSort={(dir) => {
-              const c = filterPopup.col
-              controllerRef.current?.closeFilterPopup()
-              controllerRef.current?.sortColumn(c, dir)
-            }}
-          />
-        )}
+        {/* 筛选浮层现由 core DOM(FilterPopupHost)统一渲染,三壳不再各自实现 */}
 
         {tooltip && (
           <div className={'rxl-tooltip ' + tooltip.kind} style={{ left: tooltip.x, top: tooltip.y }}>
@@ -1780,62 +1753,3 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
     </div>
   )
 })
-
-/** 极简筛选浮层(React 版),与 core 的 FilterPopupState 对齐 */
-function FilterPopup(props: {
-  values: string[]
-  selected: string[]
-  x: number
-  y: number
-  sortDir: 'asc' | 'desc' | null
-  onApply: (checked: string[]) => void
-  onClear: () => void
-  onClose: () => void
-  onSort: (dir: 'asc' | 'desc') => void
-}) {
-  // selected 为空 = 该列未筛选 = 全选
-  const initial = props.selected.length ? new Set(props.selected) : new Set(props.values)
-  const [checked, setChecked] = useState<Set<string>>(initial)
-  const toggle = (v: string) => {
-    const next = new Set(checked)
-    if (next.has(v)) next.delete(v)
-    else next.add(v)
-    setChecked(next)
-  }
-  return (
-    <div className="rxl-filterpop" style={{ left: props.x, top: props.y }}>
-      <div className="sort">
-        <button className={props.sortDir === 'asc' ? 'on' : ''} onClick={() => props.onSort('asc')}>
-          ↑ 升序
-        </button>
-        <button className={props.sortDir === 'desc' ? 'on' : ''} onClick={() => props.onSort('desc')}>
-          ↓ 降序
-        </button>
-      </div>
-      <div className="list">
-        <label>
-          <input
-            type="checkbox"
-            checked={checked.size === props.values.length}
-            ref={(el) => {
-              if (el) el.indeterminate = checked.size > 0 && checked.size < props.values.length
-            }}
-            onChange={(e) => setChecked(e.target.checked ? new Set(props.values) : new Set())}
-          />
-          (全选)
-        </label>
-        {props.values.map((v) => (
-          <label key={v}>
-            <input type="checkbox" checked={checked.has(v)} onChange={() => toggle(v)} />
-            {v}
-          </label>
-        ))}
-      </div>
-      <div className="foot">
-        <button onClick={props.onClear}>清除</button>
-        <button onClick={() => props.onApply([...checked])}>确定</button>
-        <button onClick={props.onClose}>取消</button>
-      </div>
-    </div>
-  )
-}
