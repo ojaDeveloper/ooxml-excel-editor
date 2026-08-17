@@ -79,6 +79,7 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "typecheck": "vue-tsc --noEmit",
+    "postinstall": "patch-package",
     "prepublishOnly": "npm run build"
   },
   "peerDependencies": {
@@ -120,6 +121,7 @@
     "hyperformula": "^3.3.0",
     "jsdom": "^29.1.1",
     "jspdf": "^4.2.1",
+    "patch-package": "^8.0.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "typescript": "^5.7.2",

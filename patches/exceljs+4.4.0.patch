@@ -1,0 +1,25 @@
+diff --git a/node_modules/exceljs/lib/xlsx/xform/sheet/data-validations-xform.js b/node_modules/exceljs/lib/xlsx/xform/sheet/data-validations-xform.js
+index 58d6f09..97c7ff2 100644
+--- a/node_modules/exceljs/lib/xlsx/xform/sheet/data-validations-xform.js
++++ b/node_modules/exceljs/lib/xlsx/xform/sheet/data-validations-xform.js
+@@ -213,17 +213,11 @@ class DataValidationsXform extends BaseXform {
+           delete this._dataValidation.formulae;
+           delete this._dataValidation.operator;
+         }
+-        // The four known cases: 1. E4:L9 N4:U9  2.E4 L9  3. N4:U9  4. E4
++        // PATCH: 存储 sqref 范围地址本身,不展开成单个单元格
++        // 避免 C3:C1048576 等整列范围产生 100 万+ key-value 撑爆内存
+         const list = this._address.split(/\s+/g) || [];
+         list.forEach(addr => {
+-          if (addr.includes(':')) {
+-            const range = new Range(addr);
+-            range.forEachAddress(address => {
+-              this.model[address] = this._dataValidation;
+-            });
+-          } else {
+-            this.model[addr] = this._dataValidation;
+-          }
++          this.model[addr] = this._dataValidation;
+         });
+         return true;
+       }
