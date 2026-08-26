@@ -93,29 +93,39 @@ export class FilterPopupHost {
 
   // ---- 按内容(值复选)----
   private renderValues(body: HTMLElement): void {
-    const q = this.search.trim().toLowerCase()
-    const searching = q.length > 0
-    const shown = searching ? this.o.values.filter((v) => v.toLowerCase().includes(q)) : this.o.values
-    const allChecked = shown.length > 0 && shown.every((v) => this.checked.has(v))
     body.innerHTML =
       `<input data-search style="${INP};width:100%;margin-bottom:6px" placeholder="搜索…" value="${esc(this.search)}">` +
-      `<label style="display:flex;align-items:center;gap:6px;font-weight:600;padding:2px"><input type="checkbox" data-all ${allChecked ? 'checked' : ''}> ${searching ? '(全选搜索结果)' : '(全选)'}</label>` +
-      `<div data-list style="max-height:220px;overflow:auto;border:1px solid #eceef0;border-radius:4px;padding:2px;margin:4px 0">` +
-        shown.map((v) => `<label style="display:flex;align-items:center;gap:6px;padding:3px 4px;border-radius:3px;cursor:pointer;min-width:max-content;white-space:nowrap"><input type="checkbox" data-v="${esc(v)}" ${this.checked.has(v) ? 'checked' : ''}><span>${esc(v)}</span></label>`).join('') +
-        (shown.length ? '' : '<div style="color:#aaa;text-align:center;padding:10px">无匹配值</div>') +
-      `</div>` +
+      `<label style="display:flex;align-items:center;gap:6px;font-weight:600;padding:2px"><input type="checkbox" data-all> <span data-all-label>(全选)</span></label>` +
+      `<div data-list style="max-height:220px;overflow:auto;border:1px solid #eceef0;border-radius:4px;padding:2px;margin:4px 0"></div>` +
       `<div style="display:flex;justify-content:flex-end;gap:8px"><button data-cancel style="${BTN}">取消</button><button data-ok style="${OK}">确定</button></div>`
     const searchEl = body.querySelector('[data-search]') as HTMLInputElement
-    searchEl.addEventListener('input', () => { this.search = searchEl.value; const pos = searchEl.selectionStart; this.renderValues(body); const ns = body.querySelector('[data-search]') as HTMLInputElement; ns.focus(); if (pos != null) ns.setSelectionRange(pos, pos) })
-    body.querySelector('[data-all]')?.addEventListener('change', (e) => {
+    const allEl = body.querySelector('[data-all]') as HTMLInputElement
+    const allLabel = body.querySelector('[data-all-label]') as HTMLElement
+    const listEl = body.querySelector('[data-list]') as HTMLElement
+    let shown: string[] = []
+    const refreshList = () => {
+      const q = this.search.trim().toLowerCase()
+      const searching = q.length > 0
+      shown = searching ? this.o.values.filter((v) => v.toLowerCase().includes(q)) : this.o.values
+      allEl.checked = shown.length > 0 && shown.every((v) => this.checked.has(v))
+      allLabel.textContent = searching ? '(全选搜索结果)' : '(全选)'
+      listEl.innerHTML = shown.length
+        ? shown.map((v) => `<label style="display:flex;align-items:center;gap:6px;padding:3px 4px;border-radius:3px;cursor:pointer;min-width:max-content;white-space:nowrap"><input type="checkbox" data-v="${esc(v)}" ${this.checked.has(v) ? 'checked' : ''}><span>${esc(v)}</span></label>`).join('')
+        : '<div style="color:#aaa;text-align:center;padding:10px">无匹配值</div>'
+      listEl.querySelectorAll('[data-v]').forEach((cb) => cb.addEventListener('change', (e) => {
+        const v = (cb as HTMLElement).dataset.v!
+        ;(e.target as HTMLInputElement).checked ? this.checked.add(v) : this.checked.delete(v)
+        allEl.checked = shown.length > 0 && shown.every((item) => this.checked.has(item))
+      }))
+    }
+    // 搜索框必须保持同一个 DOM 节点。中文输入法 composition 期间替换节点会丢失候选态、留下裸拼音。
+    searchEl.addEventListener('input', () => { this.search = searchEl.value; refreshList() })
+    allEl.addEventListener('change', (e) => {
       const on = (e.target as HTMLInputElement).checked
       for (const v of shown) on ? this.checked.add(v) : this.checked.delete(v)
-      this.renderValues(body)
+      refreshList()
     })
-    body.querySelectorAll('[data-v]').forEach((cb) => cb.addEventListener('change', (e) => {
-      const v = (cb as HTMLElement).dataset.v!
-      ;(e.target as HTMLInputElement).checked ? this.checked.add(v) : this.checked.delete(v)
-    }))
+    refreshList()
     body.querySelector('[data-cancel]')?.addEventListener('click', () => this.emitClose())
     // 确定:对齐 WPS/Excel —— 搜索激活时 = 「筛选到当前搜索结果里被勾选的值」(shown ∩ checked,
     // 忽略搜索框外未见的勾选项);无搜索时 shown = 全部值,shown ∩ checked === checked(与旧行为等价)。

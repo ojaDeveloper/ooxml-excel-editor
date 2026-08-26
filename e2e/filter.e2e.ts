@@ -80,4 +80,32 @@ test.describe('筛选 e2e(自动筛选下拉 → 隐藏行)', () => {
     // 应真的筛掉了不含「机」的行(spacer 变矮),而不是"确定没反应"
     await expect.poll(() => spacerH(page), '搜索+确定应应用筛选').toBeLessThan(before)
   })
+
+  test('中文 IME composition 期间搜索框节点保持稳定', async ({ page }) => {
+    await loadSample(page)
+    await clickFilterButton(page, 1, 0)
+    const pop = page.locator('.ooxml-filterpop')
+    await expect(pop).toBeVisible()
+
+    const search = pop.locator('[data-search]')
+    const result = await search.evaluate((node) => {
+      const input = node as HTMLInputElement
+      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      input.value = 'j'
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, data: 'j', inputType: 'insertCompositionText', isComposing: true }))
+      const sameDuringComposition = document.querySelector('.ooxml-filterpop [data-search]') === input
+
+      input.value = '机'
+      input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '机' }))
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, data: '机', inputType: 'insertText' }))
+      return {
+        sameDuringComposition,
+        sameAfterComposition: document.querySelector('.ooxml-filterpop [data-search]') === input,
+      }
+    })
+
+    expect(result).toEqual({ sameDuringComposition: true, sameAfterComposition: true })
+    await expect(search).toHaveValue('机')
+    expect(await pop.locator('[data-list] input[type=checkbox]').count()).toBeGreaterThanOrEqual(1)
+  })
 })
