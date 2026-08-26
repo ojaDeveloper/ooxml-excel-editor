@@ -480,6 +480,7 @@ onMounted(() => {
         onFindChange: () => findVersion.value++,
         onFilterChange: () => filterVersion.value++,
         onActiveSheetChange: (index) => { activeSheet.value = index; sheetsVersion.value++ }, // core 新增表(透视新建工作表)→ 顶版本号让 SheetTabs 重读(workbook 是 shallowRef,push 不自动通知)
+        onZoomChange: (z) => { zoom.value = z }, // 触屏 pinch/双击改缩放 → 同步工具栏 %(watch 会去重不再回 setZoom)
         onEditEvent: (event, payload) => fire(event, payload),
         onContextMenuBefore: (payload) => {
           // 1) 先跑插件 contextMenu(数组顺序串行,后者拿前者的输出)
@@ -582,7 +583,11 @@ watch(activeSheet, async (_idx, oldIdx) => {
   rebuildRenderer()
 })
 
-watch(zoom, (z) => controller?.setZoom(z))
+watch(zoom, (z) => {
+  // 去重:pinch/双击已在 core 改过缩放(getZoom()===z)→ 不重复 setZoom(避免双重渲染)
+  if (controller && Math.abs(controller.getZoom() - z) < 1e-6) return
+  controller?.setZoom(z)
+})
 
 // ---------------- 交互: 选区 / 超链接 / 悬停 / 复制(模型与交互在 ViewerController) ----------------
 // 选区模型已下沉控制器;壳只持 selVersion(变化时让派生计算属性重算)+ tooltip(控制器经 onTooltip 回填)
@@ -1761,6 +1766,9 @@ watch([renderTick, normalizedPlugins], renderPluginOverlays, { flush: 'post' })
   overflow: auto;
   cursor: cell;
   outline: none;
+  /* 触屏:单指平移交原生滚动;双指 pinch 由 core 手势层接管(不让浏览器页面缩放) */
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
 }
 .spacer {
   pointer-events: none;

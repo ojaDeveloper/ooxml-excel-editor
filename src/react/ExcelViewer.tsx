@@ -595,6 +595,7 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
         onFindChange: () => force(),
         onFilterChange: () => force(),
         onActiveSheetChange: (index) => setActiveSheet(index),
+        onZoomChange: (z) => setZoom(z), // 触屏 pinch/双击 → 同步工具栏 %(effect 去重不再回 setZoom)
         onEditEvent: (event, payload) => {
           if (event === 'cell-change') {
             force() // 编辑改了格内容 → 重渲 chrome(公式栏联动);cell-change 非高频,安全
@@ -757,7 +758,10 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
 
   // ---- 缩放 ----
   useEffect(() => {
-    controllerRef.current?.setZoom(zoom)
+    // 去重:pinch/双击已在 core 改过缩放(getZoom()===zoom)→ 不重复 setZoom
+    const c = controllerRef.current
+    if (c && Math.abs(c.getZoom() - zoom) < 1e-6) return
+    c?.setZoom(zoom)
   }, [zoom])
 
   // ---- 选区变化 → 回调(读最新选区) ----

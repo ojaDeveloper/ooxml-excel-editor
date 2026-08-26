@@ -143,6 +143,8 @@ export interface ViewerControllerHooks {
   onFilterChange: () => void
   /** core 里新增/切换工作表时通知壳同步 activeSheet。 */
   onActiveSheetChange?: (index: number) => void
+  /** core 手势(触屏 pinch / 双击)改了缩放时通知壳同步缩放显示(工具栏 %)。1.16.2 */
+  onZoomChange?: (zoom: number) => void
   /** 编辑事件(cell-change/edit-start/edit-commit;壳转 emit + 插件派发) */
   onEditEvent: (event: EditEventName, payload: unknown) => void
   /** 右键菜单触发前(Plan C):用户可调 `preventDefault()` 阻止内置菜单弹出(然后自渲染) */
@@ -360,6 +362,58 @@ export class ViewerController {
   /** paste 事件处理器(绑在 scroller 上;Ctrl+V 走它拿**原始**剪贴板 HTML,避开 clipboard.read() 的净化) */
   private readonly onPasteHandler = (e: ClipboardEvent) => this.onPaste(e)
 
+  // ---- 触屏手势(1.16.2:手机端只读高保真查看)----
+  // 单指平移交给原生 scroller(touch-action: pan-x pan-y),双指走 pinch 缩放,双击切缩放。
+  // 坐标/缩放全走既有 setZoom(保持视口中心),不碰 DPR/命中数学,零回归。
+  private pinching = false
+  private pinchStartDist = 0
+  private pinchStartZoom = 1
+  private lastTapTime = 0
+  private lastTapX = 0
+  private lastTapY = 0
+  private touchDist(e: TouchEvent): number {
+    const a = e.touches[0], b = e.touches[1]
+    return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+  }
+  /** 手势请求缩放:立即 setZoom(即时顺滑重绘)+ 通知壳同步显示。clamp 0.3–3(比下拉 0.5–2 宽,方便手机看清)。 */
+  private requestZoom(z: number): void {
+    z = Math.min(3, Math.max(0.3, z))
+    this.setZoom(z)
+    this.hooks.onZoomChange?.(z)
+  }
+  private readonly onTouchStartHandler = (e: TouchEvent) => {
+    if (e.touches.length === 2) {
+      this.pinching = true
+      this.pinchStartDist = this.touchDist(e)
+      this.pinchStartZoom = this.view.zoom
+      e.preventDefault() // 双指:接管 pinch,阻止原生滚动/页面缩放
+    }
+  }
+  private readonly onTouchMoveHandler = (e: TouchEvent) => {
+    if (this.pinching && e.touches.length === 2) {
+      e.preventDefault()
+      const d = this.touchDist(e)
+      if (this.pinchStartDist > 0) this.requestZoom(this.pinchStartZoom * (d / this.pinchStartDist))
+    }
+  }
+  private readonly onTouchEndHandler = (e: TouchEvent) => {
+    if (this.pinching) { if (e.touches.length < 2) this.pinching = false; return }
+    // 双击(单指快速两次、位置相近)→ 在 100% ↔ 200% 间切换,方便手机快速放大看清
+    if (e.touches.length === 0 && e.changedTouches.length === 1) {
+      const t = e.changedTouches[0]
+      const now = typeof performance !== 'undefined' ? performance.now() : 0
+      if (now - this.lastTapTime < 300 && Math.abs(t.clientX - this.lastTapX) < 30 && Math.abs(t.clientY - this.lastTapY) < 30) {
+        this.requestZoom(this.view.zoom < 1.5 ? 2 : 1)
+        this.lastTapTime = 0
+        e.preventDefault()
+      } else {
+        this.lastTapTime = now
+        this.lastTapX = t.clientX
+        this.lastTapY = t.clientY
+      }
+    }
+  }
+
   constructor(
     private els: ViewerControllerEls,
     private hooks: ViewerControllerHooks,
@@ -404,6 +458,10 @@ export class ViewerController {
     // Ctrl+V 走 paste 事件:e.clipboardData 给的是原始未净化 HTML(WPS 的 <style>/VML 都在);
     // clipboard.read()(pasteFromClipboard 用)会净化删掉 <style>/注释 → 丢格式/数字格式/内嵌图。
     els.scroller.addEventListener('paste', this.onPasteHandler)
+    // 触屏手势(pinch 缩放 / 双击):passive:false 才能 preventDefault 接管双指
+    els.scroller.addEventListener('touchstart', this.onTouchStartHandler, { passive: false })
+    els.scroller.addEventListener('touchmove', this.onTouchMoveHandler, { passive: false })
+    els.scroller.addEventListener('touchend', this.onTouchEndHandler, { passive: false })
   }
 
   /** 切表/换簿/主题变化: 清状态,重建渲染器,重置滚动,量尺寸,建叠加层,绘制,按需重跑查找 */
@@ -497,6 +555,9 @@ export class ViewerController {
     this.recomputeVirtualExtent() // 滚到底自动延伸出更多空行/列(spacer 增长 → 无限感)
     this.scheduleRender()
   }
+
+  /** 当前缩放(壳 watch 用它去重,避免 pinch 已改 core 后 watch 再回调一次 setZoom 双重渲染)。 */
+  getZoom(): number { return this.view.zoom }
 
   /** 缩放: 保持视口中心相对内容的比例,避免跳到左上角 */
   setZoom(zoom: number): void {
@@ -680,6 +741,9 @@ export class ViewerController {
     if (this.rafId) cancelAnimationFrame(this.rafId)
     this.rafId = 0
     this.els.scroller.removeEventListener('paste', this.onPasteHandler)
+    this.els.scroller.removeEventListener('touchstart', this.onTouchStartHandler)
+    this.els.scroller.removeEventListener('touchmove', this.onTouchMoveHandler)
+    this.els.scroller.removeEventListener('touchend', this.onTouchEndHandler)
     this.overlays.dispose()
     this.editorHost.dispose()
     this.menuHost.dispose()

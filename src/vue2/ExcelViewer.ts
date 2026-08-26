@@ -447,6 +447,7 @@ export default defineComponent({
           onFindChange: () => { findVersion.value++ },
           onFilterChange: () => { filterVersion.value++ },
           onActiveSheetChange: (index: number) => { activeSheet.value = index },
+          onZoomChange: (z: number) => { zoom.value = z }, // 触屏 pinch/双击 → 同步工具栏 %(watch 去重不再回 setZoom)
           onEditEvent: (event, payload) => fire(event as PluginEvent, payload),
           onContextMenuBefore: (payload) => {
             for (const p of normalizedPlugins.value) {
@@ -509,7 +510,12 @@ export default defineComponent({
       const wb = workbook.value
       if (wb?.sheets[idx]) fire('sheet-change', { index: idx, name: wb.sheets[idx].name })
     })
-    watch(zoom, (z) => controllerRef.value?.setZoom(z))
+    watch(zoom, (z) => {
+      // 去重:pinch/双击已在 core 改过缩放(getZoom()===z)→ 不重复 setZoom
+      const c = controllerRef.value
+      if (c && Math.abs(c.getZoom() - z) < 1e-6) return
+      c?.setZoom(z)
+    })
     watch(error, (msg) => { if (msg) fire('error' as never, msg) })
     watch(progress, (p) => { if (p) fire('progress' as never, p) })
     watch(renderTick, () => renderPluginOverlays())

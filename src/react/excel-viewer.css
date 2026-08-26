@@ -306,6 +306,9 @@
   overflow: auto;
   cursor: cell;
   outline: none;
+  /* 触屏:单指原生平移 + 双指 pinch 由 core 手势层接管 */
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
 }
 .rxl-spacer {
   pointer-events: none;

@@ -2,6 +2,24 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.16.2] - 2026-07-24
+
+> **手机 / 触屏「只读高保真查看」** —— 让组件在手机上能流畅看 Excel。纯增量、零回归:core 加框架无关触屏手势层,三壳自动获得。**不做手机端精细编辑**(填充柄/控制点等触屏难点自然规避)。
+
+### 新增 — 触屏手势(框架无关 core,三壳共用)
+
+- **双指 pinch 缩放**:`ViewerController` 在 scroller 上挂 `touchstart/move/end`(`passive:false`),双指认距离比 × 起始 zoom → 立即 `setZoom`(已保持视口中心、不跳左上角)。clamp 0.3–3(比下拉 0.5–2 宽,手机看得清)。
+- **双击缩放**:单指快速两击(<300ms、位移<30px)在 100% ↔ 200% 间切换,快速放大看清。
+- **单指平移**:交给原生滚动 —— 三壳 scroller 加 `touch-action: pan-x pan-y`(+ `-webkit-overflow-scrolling: touch`),浏览器不再页面缩放/双击缩放,让位给组件手势。
+- 新增 hook `ViewerControllerHooks.onZoomChange?(zoom)` + `getZoom()`:手势改缩放后同步三壳工具栏 %;三壳 zoom watch/effect 用 `getZoom()` 去重,避免回调再 `setZoom` 造成双重渲染。
+- demo:三个 demo HTML viewport 加 `maximum-scale=1, user-scalable=no`(页面不与组件 pinch 打架)+ 共享 `demo-bar.css` 加 `@media (max-width:640px)` 窄屏顶栏换行/收缩(仅手机生效,桌面 1:1 不变)。
+
+### 说明 / 边界
+
+- **体积增量≈0**(纯事件 + CSS,无新依赖)。
+- **iOS 惯性滚动 canvas 拖尾**是这类"跟随原生滚动的 canvas"的已知现象(桌面无);当前用原生 scroller,若真机上拖尾明显再考虑 transform 驱动滚动 / overscan 缓冲(已在 CLAUDE.md 记录)。
+- e2e `mobile-touch.e2e.ts`:合成 TouchEvent 双指张开→放大(spacer 变高)/ 收拢→缩小。
+
 ## [1.16.1] - 2026-07-16
 
 > **查找和替换 WPS 1:1 深化** —— 内联查找栏升级为 **WPS 式「查找和替换」对话框**(框架无关 core DOM,三壳共用一份;模态脱浮动、标题栏可拖动、不遮网格)。查找/替换 双分页签 + 完整选项(范围 工作表/工作簿、搜索 按行/按列、查找范围 值/公式/批注、区分大小写、单元格匹配、通配符)+「全部查找」结果表。

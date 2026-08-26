@@ -224,3 +224,20 @@
 .dlg-btn.primary { background: #21a366; border-color: #21a366; color: #fff; }
 .dlg-btn.primary:hover { background: #1a8c56; }
 .dlg-btn.ghost { background: transparent; }
+
+/* 手机端(窄屏)只读查看:让 demo 顶栏能换行/横滑,别把内容挤没了。
+   仅 max-width:640px 生效,桌面 1:1 不受影响。核心「流畅查看」靠组件内 canvas + 触屏 pinch。 */
+@media (max-width: 640px) {
+  .app-bar {
+    height: auto;
+    min-height: 44px;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    row-gap: 6px;
+  }
+  .app-bar .sub { display: none; } /* 副标题手机上省地方 */
+  .app-bar .sample-btn,
+  .app-bar .file-btn,
+  .app-bar .edit-toggle,
+  .app-bar .erp-toggle { padding: 5px 10px; font-size: 13px; }
+}
