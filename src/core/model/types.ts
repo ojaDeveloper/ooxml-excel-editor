@@ -222,6 +222,15 @@ export interface AnchorCell {
   rowOffEmu: number
 }
 
+/** Read-only embedded file; bytes are the original payload, not the OLE wrapper. */
+export interface EmbeddedAttachment {
+  shapeId?: string
+  fileName: string
+  mime: 'application/pdf' | 'application/octet-stream'
+  bytes: Uint8Array
+  anchor: Pick<ImageAnchor, 'from' | 'to' | 'extWidthEmu' | 'extHeightEmu'>
+}
+
 /**
  * WPS DISPIMG 单元格内嵌图(workbook 级登记表 xl/cellimages.xml 的一条)。
  * 单元格通过 `=DISPIMG("id",n)` 公式按 id 引用;不同于浮动图(ImageAnchor),它"属于"单元格。
@@ -361,6 +370,8 @@ export interface SheetModel {
   /** 完整数据验证规则(校验语义:编辑拦截 + 输入/出错提示)。1.8.0 起;上面两个字段从这里派生 */
   dataValidationRules?: DataValidationRule[]
   images: ImageAnchor[]
+  /** Anchored worksheet attachments, when the source contains supported OLE objects. */
+  attachments?: EmbeddedAttachment[]
   charts: ChartSpec[]
   /** 形状 / 文本框(DrawingML sp) */
   shapes: ShapeSpec[]

@@ -38,6 +38,7 @@ export type {
   ConditionalRule,
   ChartSpec,
   ImageAnchor,
+  EmbeddedAttachment,
   ShapeSpec,
   Sparkline,
   PivotTableModel,

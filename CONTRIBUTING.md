@@ -47,6 +47,8 @@ node scripts/gen-sample.mjs   # 重新生成 public/sample.xlsx(e2e 的"加载�
 
 ### e2e 小贴士
 
+附件专项：`npm run test:e2e -- e2e/embedded-attachments.e2e.ts`。设置 `OOXML_ATTACHMENT_SAMPLE` 为本机 WPS 原件路径可追加原件复验；仓库回归夹具使用合成数据，不需加入业务文件。
+
 - 就绪判定要等**真正绘制完成**:画布像素检查须要求**不透明(alpha=255)且非纯白**的像素 —— 否则未绘制的透明画布(r=0)会假阳性。
 - demo 在 `import.meta.env.DEV` 下把命令式句柄挂到 `window.__excelViewer`(Vue)/ `window.__excelViewerReact`(React),e2e 可借此算几何 / 读数据。
 

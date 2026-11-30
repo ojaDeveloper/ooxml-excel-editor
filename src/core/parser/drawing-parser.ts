@@ -74,6 +74,8 @@ function parseDrawing(pkg: RawPackage, drawingPath: string, sheet: SheetModel): 
     // 图片
     const pic = a.pic
     if (pic) {
+      const id = pic.nvPicPr?.cNvPr?.['@_id']
+      if (id != null && sheet.attachments?.some((attachment) => attachment.shapeId === String(id))) continue
       const embed = pic.blipFill?.blip?.['@_embed'] ?? pic.blipFill?.blip?.['@_link']
       const target = embed ? drawingRels[embed] : undefined
       if (target) {

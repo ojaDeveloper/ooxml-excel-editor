@@ -71,6 +71,8 @@ viewer/    OverlayManager(图片/图表/形状 DOM 叠加层)+ LightboxHost(图�
 
 ## 数据流
 
+内嵌附件走独立的 OOXML 解析路径：worksheet 的 `oleObject` 关系和锚点 → CFB/Ole10Native 文件字节 → `SheetModel.attachments` → 共用叠加层。在浏览器双击时才创建 PDF 预览 URL；Node/Worker 只处理数据，不依赖 DOM。
+
 ```
 文件/URL → loader → parser → 中间模型 WorkbookModel
                                      │

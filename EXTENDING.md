@@ -284,6 +284,8 @@ const highlightNegatives = definePlugin({
 
 ## Headless / Node 安全 API 面
 
+解析后的工作表通过可选的 `SheetModel.attachments` 暴露 `EmbeddedAttachment[]`，包含锚点、文件名、MIME 和解包后的原始 `Uint8Array`。读取这部分不依赖 DOM；组件的双击预览与下载只在浏览器中可用。附件为只读预览数据，目前不写回工作簿。
+
 `ooxml-excel-editor/core` 的下列出口**零浏览器依赖,可在纯 Node(无 DOM/canvas)直接用**。用法与可跑示例见 [README → Node 用法](./README.md#node--服务端-headless-用法) 与 [`examples/`](./examples)。
 
 **可用(纯 Node)**:

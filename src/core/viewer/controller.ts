@@ -53,6 +53,7 @@ import { serializeSnapshot, encodeSnapshot, parseSnapshotHtml, withoutImages, by
 import { writeClipboard } from '../edit/clipboard-write'
 import { type PasteBehavior, DEFAULT_PASTE_BEHAVIOR, PASTE_PRESET_VALUES_ONLY } from '../edit/paste-behavior'
 import { LightboxHost } from './lightbox-host'
+import { AttachmentDialogHost } from './attachment-dialog-host'
 import { PrintPreviewDialogHost } from './print-preview-dialog-host'
 import { InsertFunctionDialogHost } from './insert-function-dialog-host'
 import { DataValidationDialogHost } from './data-validation-dialog-host'
@@ -251,6 +252,7 @@ export class ViewerController {
   /** 右键上下文菜单宿主(G3;body 级 DOM,框架无关) */
   private menuHost = new ContextMenuHost()
   private lightbox = new LightboxHost()
+  private attachmentDialog = new AttachmentDialogHost()
   private printPreview = new PrintPreviewDialogHost()
   private insertFnDialog = new InsertFunctionDialogHost()
   private dvDialog = new DataValidationDialogHost()
@@ -418,7 +420,7 @@ export class ViewerController {
     private els: ViewerControllerEls,
     private hooks: ViewerControllerHooks,
   ) {
-    this.overlays = new OverlayManager(els.overlays)
+    this.overlays = new OverlayManager(els.overlays, (file) => this.attachmentDialog.open(file))
     const host: ExporterHost = {
       getWorkbook: () => this.workbook,
       getActiveIndex: () => this.activeIndex,
@@ -466,6 +468,7 @@ export class ViewerController {
 
   /** 切表/换簿/主题变化: 清状态,重建渲染器,重置滚动,量尺寸,建叠加层,绘制,按需重跑查找 */
   rebuild(sheet: SheetModel, workbook: WorkbookModel, zoom: number, opts: RendererOptions): void {
+    this.attachmentDialog.dispose()
     // 先清状态(选区作废;查找命中作废但保留 query 以便新表重跑;tooltip 隐藏)
     this.selAnchor = null
     this.selActive = null
@@ -502,6 +505,11 @@ export class ViewerController {
     this.view.scrollY = 0
     this.virtualRows = 0 // 换表/换簿:虚拟范围归零,measure() 据新视口重算
     this.virtualCols = 0
+    for (const { anchor } of sheet.attachments ?? []) {
+      this.virtualRows = Math.max(this.virtualRows, anchor.from.row + 1, (anchor.to?.row ?? 0) + 1)
+      this.virtualCols = Math.max(this.virtualCols, anchor.from.col + 1, (anchor.to?.col ?? 0) + 1)
+    }
+    if (this.virtualRows || this.virtualCols) this.renderer.setVirtualExtent(this.virtualRows, this.virtualCols)
     this.els.scroller.scrollLeft = 0
     this.els.scroller.scrollTop = 0
     this.refreshContentSize()
@@ -748,6 +756,7 @@ export class ViewerController {
     this.editorHost.dispose()
     this.menuHost.dispose()
     this.lightbox.dispose()
+    this.attachmentDialog.dispose()
     this.printPreview.dispose()
     this.insertFnDialog.dispose()
     this.dvDialog.dispose()
@@ -1048,6 +1057,7 @@ export class ViewerController {
     this.els.scroller.focus()
     const r = this.renderer
     const p = this.localXY(e)
+    if (p && this.overlays.attachmentAt(p.x, p.y)) return
     // 自动筛选下拉按钮(优先于一切)
     if (r && p) {
       const fcol = r.filterButtonAt(this.view, p.x, p.y)
@@ -1689,6 +1699,12 @@ export class ViewerController {
       this.hooks.onTooltip(null)
       return
     }
+    const attachment = this.overlays.attachmentAt(p.x, p.y)
+    if (attachment) {
+      sc.style.cursor = 'pointer'
+      this.hooks.onTooltip({ text: attachment.fileName, x: p.x + 14, y: p.y + 18, kind: 'overflow' })
+      return
+    }
     // 格式刷待刷 → copy 光标(1.12.0,优先于填充柄/选区)
     if (this.painterStyle) {
       sc.style.cursor = 'copy'
@@ -1739,6 +1755,12 @@ export class ViewerController {
     const r = this.renderer
     const p = this.localXY(e)
     if (!r || !p) return
+    const attachment = this.overlays.attachmentAt(p.x, p.y)
+    if (attachment) {
+      this.hooks.onTooltip(null)
+      this.attachmentDialog.open(attachment)
+      return
+    }
     const colHit = this.nearColBorder(p.x, p.y)
     const rowHit = colHit ? null : this.nearRowBorder(p.x, p.y)
     if (colHit) {

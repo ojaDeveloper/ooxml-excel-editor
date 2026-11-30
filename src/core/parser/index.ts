@@ -4,7 +4,9 @@ import type { ProgressFn } from '../progress'
 import { openPackage } from './raw-xml'
 import { parseTheme } from './theme'
 import { buildSheets } from './exceljs-adapter'
+import { excelJsInput } from './exceljs-namespace'
 import { attachDrawings } from './drawing-parser'
+import { attachEmbeddedFiles } from './attachment-parser'
 import { attachCellImages } from './cell-image-parser'
 import { attachRowMeta } from './row-meta-parser'
 import { attachSparklines } from './sparkline-parser'
@@ -30,10 +32,16 @@ export async function parseWorkbook(
   onProgress?.({ stage: 'parse' })
   const ExcelJS = (await import('exceljs')).default
   const wb = new ExcelJS.Workbook()
-  await wb.xlsx.load(buf)
+  await wb.xlsx.load(excelJsInput(pkg, buf))
 
   // 3. 构建中间模型(我们自己的遍历,可报真实进度)
   const sheets = buildSheets(wb, themeColors, onProgress)
+
+  try {
+    await attachEmbeddedFiles(pkg, sheets)
+  } catch (e) {
+    console.warn('[ooxml-preview] embedded attachment parsing failed:', e)
+  }
 
   // 3. 图片 / 图表锚点补齐
   try {

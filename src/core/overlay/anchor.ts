@@ -10,7 +10,7 @@ export interface ContentRect {
   height: number
 }
 
-export function anchorRect(metrics: GridMetrics, anchor: ImageAnchor): ContentRect {
+export function anchorRect(metrics: GridMetrics, anchor: Pick<ImageAnchor, 'from' | 'to' | 'extWidthEmu' | 'extHeightEmu'>): ContentRect {
   const z = metrics.zoom
   const px = (emu: number) => emuToPx(emu) * z // EMU 偏移也随缩放
   const left = metrics.colLeft(anchor.from.col) + px(anchor.from.colOffEmu)

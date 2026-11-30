@@ -4,9 +4,9 @@
  * 纯 DOM + renderer 几何,零框架依赖 —— Vue / React 壳共用。
  */
 import type * as EChartsNS from 'echarts'
-import type { ChartSpec, ImageAnchor, SheetModel } from '../model/types'
+import type { ChartSpec, EmbeddedAttachment, ImageAnchor, SheetModel } from '../model/types'
 import type { CanvasRenderer, ViewState } from '../render/canvas-renderer'
-import { anchorRect } from '../overlay/anchor'
+import { anchorRect, type ContentRect } from '../overlay/anchor'
 import { chartToOption } from '../overlay/chart-mapper'
 import { loadECharts } from '../overlay/echarts-loader'
 
@@ -52,6 +52,12 @@ interface PivotButtonEl {
   buttonIdx: number
   quad: Quad
 }
+interface AttachmentEl {
+  attachment: EmbeddedAttachment
+  el: HTMLButtonElement
+  quad: Quad
+  rect?: ContentRect
+}
 
 const CHART_BOX_CSS =
   'position:absolute;background:rgba(255,255,255,0.96);border:1px solid #e2e4e7;box-shadow:0 1px 4px rgba(0,0,0,0.08);'
@@ -68,6 +74,7 @@ export class OverlayManager {
   private chartPlaceholders: ChartPlaceholder[] = []
   private shapeEls: ShapeEl[] = []
   private pivotButtonEls: PivotButtonEl[] = []
+  private attachmentEls: AttachmentEl[] = []
   /** 防止异步加载 echarts 期间已切表/重建: build 自增,await 后 token 变了就放弃 */
   private buildToken = 0
   /** 当前选中的浮动图 index(-1 无);画选框 + 8 控制点 + 旋转柄(整组随图旋转)。 */
@@ -76,7 +83,7 @@ export class OverlayManager {
   private selHandles: { el: HTMLElement; dir: ImageHandleDir }[] = []
   private selRotateHandle: HTMLElement | null = null
 
-  constructor(private quads: OverlayQuads) {}
+  constructor(private quads: OverlayQuads, private openAttachment?: (attachment: EmbeddedAttachment) => void) {}
 
   /** 设选中浮动图(-1 清);实际画/隐藏在下一次 position() 里做。 */
   setSelectedImage(idx: number): void { this.selectedImageIdx = idx }
@@ -86,7 +93,7 @@ export class OverlayManager {
   }
 
   /** 锚点落在哪个象限(冻结行/列内的钉住,其余随滚动) */
-  private quadrantOf(anchor: ImageAnchor, renderer: CanvasRenderer): Quad {
+  private quadrantOf(anchor: Pick<ImageAnchor, 'from' | 'to' | 'extWidthEmu' | 'extHeightEmu'>, renderer: CanvasRenderer): Quad {
     const fz = renderer.freezeGeometry
     if (!fz.frozenRows && !fz.frozenCols) return 'main' // 无冻结:全落 main
     // 按图片**左上角实际落点**判定所在象限,而非 from.row/col ——
@@ -105,6 +112,8 @@ export class OverlayManager {
   }
 
   dispose(): void {
+    for (const a of this.attachmentEls) a.el.remove()
+    this.attachmentEls = []
     for (const c of this.chartInstances) {
       c.inst.dispose()
       c.el.remove()
@@ -234,7 +243,37 @@ export class OverlayManager {
         this.pivotButtonEls.push({ el, tableIdx: ti, buttonIdx: bi, quad })
       }
     }
+    for (const attachment of sheet.attachments ?? []) {
+      const el = document.createElement('button')
+      el.type = 'button'
+      el.className = 'ooxml-attachment'
+      el.title = attachment.fileName
+      el.setAttribute('aria-label', attachment.fileName)
+      // Pointer hits go through the scroller; the button provides keyboard access.
+      el.style.cssText = 'position:absolute;pointer-events:none;box-sizing:border-box;display:flex;align-items:center;text-align:left;gap:6px;padding:0 6px;border:1px solid #d3d8dc;border-radius:4px;background:#fff;color:#20252a;font:12px/1.2 system-ui,sans-serif;overflow:hidden;'
+      const kind = document.createElement('span')
+      kind.setAttribute('aria-hidden', 'true')
+      kind.style.cssText = 'flex:none;padding:2px 3px;border-radius:3px;background:#e6f3ed;color:#137548;font-weight:600;'
+      kind.textContent = attachment.mime === 'application/pdf' ? 'PDF' : '附件'
+      const name = document.createElement('span')
+      name.style.cssText = 'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'
+      name.textContent = attachment.fileName
+      el.append(kind, name)
+      el.addEventListener('click', () => this.openAttachment?.(attachment))
+      const quad = this.quadrantOf(attachment.anchor, renderer)
+      this.container(quad).appendChild(el)
+      this.attachmentEls.push({ attachment, el, quad })
+    }
     this.position(sheet, renderer, view)
+  }
+
+  attachmentAt(x: number, y: number): EmbeddedAttachment | undefined {
+    for (let i = this.attachmentEls.length - 1; i >= 0; i--) {
+      const rect = this.attachmentEls[i].rect
+      if (rect && x >= rect.left && y >= rect.top && x < rect.left + rect.width && y < rect.top + rect.height) {
+        return this.attachmentEls[i].attachment
+      }
+    }
   }
 
   /** 按当前视图(滚动/缩放)重新定位四象限容器与各叠加层 */
@@ -251,6 +290,27 @@ export class OverlayManager {
     setQuad(this.quads.frow, hw + fw, hh, bodyW, fh)
     setQuad(this.quads.fcol, hw, hh + fh, fw, bodyH)
     setQuad(this.quads.main, hw + fw, hh + fh, bodyW, bodyH)
+
+    for (const a of this.attachmentEls) {
+      const { from } = a.attachment.anchor
+      const hidden = sheet.rows.get(from.row)?.hidden || sheet.columns.get(from.col)?.hidden
+      const rect = anchorRect(renderer.metrics, a.attachment.anchor)
+      rect.height = Math.min(rect.height, 44 * renderer.metrics.zoom)
+      const quad = this.quadrantOf(a.attachment.anchor, renderer)
+      if (quad !== a.quad) { a.quad = quad; this.container(quad).appendChild(a.el) }
+      placeInQuad(a.el, rect, quad, fw, fh, view)
+      const scrollsX = quad === 'main' || quad === 'frow'
+      const scrollsY = quad === 'main' || quad === 'fcol'
+      const left = rect.left + hw - (scrollsX ? view.scrollX : 0)
+      const top = rect.top + hh - (scrollsY ? view.scrollY : 0)
+      const x = Math.max(left, hw + (scrollsX ? fw : 0))
+      const y = Math.max(top, hh + (scrollsY ? fh : 0))
+      const width = Math.min(left + rect.width, scrollsX ? view.width : hw + fw) - x
+      const height = Math.min(top + rect.height, scrollsY ? view.height : hh + fh) - y
+      a.rect = !hidden && width > 0 && height > 0 ? { left: x, top: y, width, height } : undefined
+      a.el.hidden = !a.rect
+      a.el.style.display = a.rect ? 'flex' : 'none'
+    }
 
     for (const im of this.imageEls) {
       const anchor = sheet.images[im.anchorIdx]
