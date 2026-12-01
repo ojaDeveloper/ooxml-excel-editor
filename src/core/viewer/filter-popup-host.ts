@@ -8,7 +8,7 @@ import { NUM_OP_LABELS, TEXT_OP_LABELS, DATE_OP_LABELS, type FilterColType, type
 
 export interface FilterPopupHostOptions {
   values: string[]
-  selected: string[] // 空 = 全选
+  selected: string[] | null // null = all; [] = none
   sortDir: 'asc' | 'desc' | null
   colType: FilterColType
   currentCond: FilterCondition | null
@@ -54,7 +54,7 @@ export class FilterPopupHost {
     if (typeof document === 'undefined') return
     this.close()
     this.o = o
-    if (o.selected.length) {
+    if (o.selected !== null) {
       const selected = new Set(o.selected)
       this.checked = new Set(o.values.filter(v => selected.has(v)))
     } else {
@@ -71,9 +71,9 @@ export class FilterPopupHost {
 
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') this.emitClose() }
     const onDown = (e: MouseEvent) => { if (this.el && !this.el.contains(e.target as Node)) this.emitClose() }
-    setTimeout(() => document.addEventListener('mousedown', onDown), 0)
+    const attach = setTimeout(() => document.addEventListener('mousedown', onDown), 0)
     document.addEventListener('keydown', onKey, true)
-    this.cleanup = () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey, true) }
+    this.cleanup = () => { clearTimeout(attach); document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey, true) }
   }
 
   private condLabel(): string {

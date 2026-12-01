@@ -471,7 +471,6 @@ export default defineComponent({
 
     watch(workbook, async (wb) => {
       if (!wb) return
-      controllerRef.value?.clearFilterState()
       activeSheet.value = wb.activeSheet
       // nextTick 只保证 Vue patch flush, 但 chrome 刚加上, 浏览器 layout/reflow 可能没完成,
       // 此时 renderArea.clientHeight 是中间态. rAF 等到下一帧才 measure → 拿到 final layout 尺寸.
@@ -482,8 +481,7 @@ export default defineComponent({
       heapBytes.value = after != null && heapBefore != null ? Math.max(0, after - heapBefore) : null
       fire('rendered' as never, wb)
     })
-    watch(activeSheet, async (idx, oldIdx) => {
-      if (oldIdx != null) controllerRef.value?.resetFilter(workbook.value?.sheets[oldIdx])
+    watch(activeSheet, async (idx) => {
       await nextTick()
       rebuildRenderer()
       const wb = workbook.value

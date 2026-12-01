@@ -531,7 +531,6 @@ watch(() => props.plugins, () => initPlugins(), { deep: false })
 
 watch(workbook, async (wb) => {
   if (!wb) return
-  controller?.clearFilterState() // 新工作簿: 旧筛选态作废(模型已换)
   activeSheet.value = wb.activeSheet
   await nextTick()
   rebuildRenderer()
@@ -554,9 +553,7 @@ watch(progress, (p) => {
   if (p) emit('progress', p)
 })
 
-watch(activeSheet, async (_idx, oldIdx) => {
-  // 离开旧表: 恢复其被筛选隐藏的行(oldIdx 此刻仍指向旧表模型)
-  if (oldIdx != null) controller?.resetFilter(workbook.value?.sheets[oldIdx])
+watch(activeSheet, async () => {
   await nextTick()
   rebuildRenderer()
 })

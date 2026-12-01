@@ -108,6 +108,7 @@ export interface FindState {
 
 /** 列筛选:按值(去重复选)或按条件(数字/文本/日期/前十项/平均)。1.16.0 */
 type ColumnFilter = { values: Set<string> } | { cond: FilterCondition }
+type SheetFilterState = { columns: Map<number, ColumnFilter>; hidden: Map<number, boolean> }
 
 export interface ViewerControllerEls {
   canvas: HTMLCanvasElement
@@ -345,9 +346,10 @@ export class ViewerController {
   private findDialog = new FindReplaceDialogHost()
 
   // ---- 自动筛选态(仅作用于当前表) ----
-  private filterState = new Map<number, ColumnFilter>() // 列 → 按值/按条件筛选(缺省=未筛选)
+  private filterState = new Map<number, ColumnFilter>() // active sheet
   private filterPopupHost = new FilterPopupHost()
   private filterOrigHidden = new Map<number, boolean>() // 行 → 原始 hidden(首次筛选前快照)
+  private sheetFilters = new Map<SheetModel, SheetFilterState>()
 
   // ---- 排序态(仅作用于当前表;rebuild 时重置) ----
   private sortCol = -1
@@ -484,6 +486,12 @@ export class ViewerController {
     this.editorHost.unmount() // 卸掉活动编辑器
     this.edit.reset() // 切表/换簿:命令栈 + 编辑态作废
     const freshWorkbook = this.workbook !== workbook // 换新簿 vs 仅切表
+    if (freshWorkbook) this.releaseFilterStates()
+    if (freshWorkbook || this.sheet !== sheet) this.filterPopupHost.close()
+    const saved = this.sheetFilters.get(sheet) ?? { columns: new Map(), hidden: new Map() }
+    this.sheetFilters.set(sheet, saved)
+    this.filterState = saved.columns
+    this.filterOrigHidden = saved.hidden
 
     this.sheet = sheet
     this.workbook = workbook
@@ -500,6 +508,7 @@ export class ViewerController {
     })
     this.renderer.showFillHandle = !!this.editCfg.editable // 自动填充柄(1.10.0):editable 才画
     this.renderer.setShowAllComments(this.showAllCommentsOn) // 审阅「显示批注」态跨切表保留
+    this.renderer.setFilteredCols(new Set(this.filterState.keys()))
     this.hooks.onRenderer(this.renderer)
     this.view.zoom = zoom
     this.view.scrollX = 0
@@ -516,6 +525,7 @@ export class ViewerController {
     this.refreshContentSize()
     this.measure()
     this.overlays.build(sheet, this.renderer, this.view)
+    this.hooks.onFilterChange()
     this.render()
     if (this.findQuery) {
       this.recomputeFind() // 新表上重跑当前查找(工作簿范围时命中集不变;工作表范围时换成新表命中)
@@ -767,6 +777,7 @@ export class ViewerController {
     this.protectWbDialog.dispose()
     this.allowRangesDialog.dispose()
     this.taskPane.dispose()
+    this.releaseFilterStates()
     this.filterPopupHost.dispose()
     this.findDialog.dispose()
     this.pivotDialog.dispose()
@@ -2559,7 +2570,8 @@ export class ViewerController {
     if (!r || !s?.autoFilterRange) return
     const af = s.autoFilterRange
     const bottom = this.filterDataBottom()
-    if (!this.filterOrigHidden.size) {
+    if (!this.filterState.size) this.restoreFilteredRows(s, this.filterOrigHidden)
+    else if (!this.filterOrigHidden.size) {
       for (let row = af.top + 1; row <= bottom; row++) this.filterOrigHidden.set(row, s.rows.get(row)?.hidden ?? false)
     }
     // 预解析条件(前十项/平均 依整列数值折算成具体数字比较)
@@ -2575,7 +2587,7 @@ export class ViewerController {
         resolvedConds.set(col, cond)
       }
     }
-    for (let row = af.top + 1; row <= bottom; row++) {
+    for (let row = af.top + 1; this.filterState.size > 0 && row <= bottom; row++) {
       const orig = this.filterOrigHidden.get(row) ?? false
       let excluded = false
       for (const [col, f] of this.filterState) {
@@ -2650,7 +2662,7 @@ export class ViewerController {
     const f = this.filterState.get(col)
     this.filterPopupHost.show({
       values,
-      selected: f && 'values' in f ? [...f.values] : [],
+      selected: f && 'values' in f ? [...f.values] : null,
       sortDir: this.sortCol === col ? this.sortDir : null,
       colType: inferFilterColType(values),
       currentCond: f && 'cond' in f ? f.cond : null,
@@ -2699,27 +2711,35 @@ export class ViewerController {
     this.applyFilters()
   }
 
-  /**
-   * 离开某表 / 取消自动筛选: 恢复被筛选隐藏的行,清空筛选态。
-   * 传入要恢复的 sheet(切表时是"旧表",取消筛选时是当前表)。
-   */
-  resetFilter(sheet: SheetModel | null | undefined): void {
-    if (sheet && this.filterOrigHidden.size) {
-      for (const [row, orig] of this.filterOrigHidden) {
-        const info = sheet.rows.get(row)
-        if (info) info.hidden = orig
-      }
+  private restoreFilteredRows(sheet: SheetModel, hidden: Map<number, boolean>): void {
+    for (const [row, orig] of hidden) {
+      const info = sheet.rows.get(row)
+      if (info) info.hidden = orig
     }
-    this.filterOrigHidden.clear()
-    this.filterState.clear()
+    hidden.clear()
+  }
+
+  /** Restore only the named worksheet's unfiltered row visibility. */
+  resetFilter(sheet: SheetModel | null | undefined): void {
+    const state = sheet && this.sheetFilters.get(sheet)
+    if (sheet && state) {
+      this.restoreFilteredRows(sheet, state.hidden)
+      state.columns.clear()
+    }
     this.filterPopupHost.close()
     this.hooks.onFilterChange()
   }
 
-  /** 换工作簿: 仅清筛选态(旧 sheet 已废,不需恢复行) */
-  clearFilterState(): void {
+  private releaseFilterStates(): void {
+    for (const [sheet, state] of this.sheetFilters) this.restoreFilteredRows(sheet, state.hidden)
+    this.sheetFilters.clear()
     this.filterOrigHidden.clear()
     this.filterState.clear()
+  }
+
+  clearFilterState(): void {
+    this.releaseFilterStates()
+    if (this.sheet) this.sheetFilters.set(this.sheet, { columns: this.filterState, hidden: this.filterOrigHidden })
     this.filterPopupHost.close()
     this.hooks.onFilterChange()
   }
