@@ -25,17 +25,23 @@ interface EngCell {
 interface Prec { sheet: number; r0: number; c0: number; r1: number; c1: number }
 
 const KEY = (s: number, r: number, c: number) => `${s}:${r}:${c}`
-const RANGE_CAP = 100_000 // 单个区域展开进依赖图的格数上限(防 A:A 整列爆内存)
+const MAX_INDEXED_RANGE_CELLS = 64
+
+function usesRangeIndex(p: Prec): boolean {
+  return (p.r1 - p.r0 + 1) * (p.c1 - p.c0 + 1) > MAX_INDEXED_RANGE_CELLS
+}
 
 export class BuiltinFormulaEngine implements FormulaEngine {
   private sheets: { name: string; cells: Map<string, EngCell>; rows: number; cols: number }[] = []
   private nameToIndex = new Map<string, number>()
   private dependents = new Map<string, Set<string>>() // 前驱格 key → 依赖它的公式格 key 集合
+  private rangeDependents = new Map<number, Map<string, Prec[]>>()
 
   setSheets(wb: WorkbookModel): void {
     this.sheets = []
     this.nameToIndex.clear()
     this.dependents.clear()
+    this.rangeDependents.clear()
     // 先登记全部表名(跨表引用到后面的表也能解析)
     for (let i = 0; i < wb.sheets.length; i++) this.nameToIndex.set(wb.sheets[i].name || `Sheet${i + 1}`, i)
     for (let i = 0; i < wb.sheets.length; i++) {
@@ -91,6 +97,7 @@ export class BuiltinFormulaEngine implements FormulaEngine {
     this.sheets = []
     this.nameToIndex.clear()
     this.dependents.clear()
+    this.rangeDependents.clear()
   }
 
   // ---------------- 内部 ----------------
@@ -112,26 +119,49 @@ export class BuiltinFormulaEngine implements FormulaEngine {
   }
 
   private addDeps(formulaKey: string, prec?: Prec[]): void {
-    for (const p of prec ?? []) this.eachPrecCell(p, (ck) => { let set = this.dependents.get(ck); if (!set) this.dependents.set(ck, (set = new Set())); set.add(formulaKey) })
+    for (const p of prec ?? []) {
+      if (usesRangeIndex(p)) {
+        let byFormula = this.rangeDependents.get(p.sheet)
+        if (!byFormula) this.rangeDependents.set(p.sheet, (byFormula = new Map()))
+        const ranges = byFormula.get(formulaKey)
+        if (ranges) ranges.push(p)
+        else byFormula.set(formulaKey, [p])
+      } else {
+        this.eachPrecCell(p, (ck) => { let set = this.dependents.get(ck); if (!set) this.dependents.set(ck, (set = new Set())); set.add(formulaKey) })
+      }
+    }
   }
   private removeDeps(formulaKey: string, prec: Prec[]): void {
-    for (const p of prec) this.eachPrecCell(p, (ck) => { this.dependents.get(ck)?.delete(formulaKey) })
+    for (const p of prec) {
+      if (usesRangeIndex(p)) {
+        const byFormula = this.rangeDependents.get(p.sheet)
+        if (byFormula?.delete(formulaKey) && !byFormula.size) this.rangeDependents.delete(p.sheet)
+      } else {
+        this.eachPrecCell(p, ck => {
+          const byCell = this.dependents.get(ck)
+          if (byCell?.delete(formulaKey) && !byCell.size) this.dependents.delete(ck)
+        })
+      }
+    }
   }
   private eachPrecCell(p: Prec, fn: (key: string) => void): void {
-    let r1 = p.r1, c1 = p.c1
-    // 夹到上限,防整列/整行引用爆内存
-    while ((r1 - p.r0 + 1) * (c1 - p.c0 + 1) > RANGE_CAP) { if (r1 - p.r0 > c1 - p.c0) r1--; else c1--; if (r1 < p.r0 || c1 < p.c0) break }
-    for (let r = p.r0; r <= r1; r++) for (let c = p.c0; c <= c1; c++) fn(KEY(p.sheet, r, c))
+    for (let r = p.r0; r <= p.r1; r++) for (let c = p.c0; c <= p.c1; c++) fn(KEY(p.sheet, r, c))
   }
 
   /** 传递闭包:start + 所有(直接/间接)依赖它的公式格。 */
   private closure(start: string): Set<string> {
     const seen = new Set<string>([start])
     const stack = [start]
+    const add = (d: string) => { if (!seen.has(d)) { seen.add(d); stack.push(d) } }
     while (stack.length) {
       const k = stack.pop()!
-      const deps = this.dependents.get(k)
-      if (deps) for (const d of deps) if (!seen.has(d)) { seen.add(d); stack.push(d) }
+      this.dependents.get(k)?.forEach(add)
+      if (this.rangeDependents.size) {
+        const [sheet, row, col] = k.split(':').map(Number)
+        this.rangeDependents.get(sheet)?.forEach((ranges, d) => {
+          if (!seen.has(d) && ranges.some(p => row >= p.r0 && row <= p.r1 && col >= p.c0 && col <= p.c1)) add(d)
+        })
+      }
     }
     return seen
   }
