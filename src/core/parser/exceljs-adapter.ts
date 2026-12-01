@@ -315,14 +315,14 @@ function parseDataValidations(ws: ExcelJS.Worksheet): {
   for (const [addr, raw] of Object.entries(model).reverse()) {
     const type = (raw as any)?.type
     if (!DV_TYPES.has(type)) continue
-    const options = type === 'list' ? listOptionsOf((raw as any).formulae, ws, optionCache) : []
+    const options = type === 'list' ? listOptionsOf((raw as any).formulae, ws, optionCache) : undefined
     const formulae = ((raw as any).formulae ?? []).map(normalizeDvOperand)
     for (const part of addr.split(/\s+/)) {
       const rg = parseA1Range(part)
       if (!rg) continue
       if (type === 'list') {
         ranges.push(rg) // 仅 list 画下拉箭头
-        if (options.length) lists.push({ range: rg, options })
+        if (options?.length) lists.push({ range: rg, options })
       }
       rules.push({
         range: rg,
@@ -330,7 +330,7 @@ function parseDataValidations(ws: ExcelJS.Worksheet): {
         operator: (raw as any).operator,
         formulae,
         allowBlank: !!(raw as any).allowBlank, // OOXML 默认 false;ExcelJS writer 仅 truthy 时写 allowBlank="1"
-        options: options.length ? options : undefined,
+        options,
         showErrorMessage: (raw as any).showErrorMessage,
         errorStyle: (raw as any).errorStyle,
         errorTitle: (raw as any).errorTitle,
@@ -351,10 +351,10 @@ function normalizeDvOperand(f: any): string | number {
   return String(f ?? '')
 }
 
-/** 列表型数据验证的可选值:① 内联 `"a,b,c"` 直接拆;② 同表区域引用 `$A$1:$A$5` → 读那几格的文本。 */
-function listOptionsOf(formulae: any, ws: ExcelJS.Worksheet, cache: Map<string, string[]>): string[] {
+/** Resolve inline lists and direct A1 ranges in the current workbook. */
+function listOptionsOf(formulae: any, ws: ExcelJS.Worksheet, cache: Map<string, string[]>): string[] | undefined {
   const f = Array.isArray(formulae) ? formulae[0] : formulae
-  if (typeof f !== 'string' || !f) return []
+  if (typeof f !== 'string' || !f) return undefined
   const cached = cache.get(f)
   if (cached) return cached
   const inline = f.match(/^\s*"(.*)"\s*$/s)
@@ -363,10 +363,18 @@ function listOptionsOf(formulae: any, ws: ExcelJS.Worksheet, cache: Map<string, 
     cache.set(f, options)
     return options
   }
-  // 区域引用(去掉前导 = 和工作表名;仅同表简单解析)
-  const ref = f.replace(/^=/, '').replace(/^[^!]+!/, '')
+  let ref = f.trim().replace(/^=\s*/, '')
+  const qualified = /^(?:'((?:[^']|'')+)'|([^'!]+))!([^!]+)$/.exec(ref)
+  let source = ws
+  if (qualified) {
+    const name = (qualified[1]?.replace(/''/g, "'") ?? qualified[2]).toLowerCase()
+    const target = ws.workbook.worksheets.find(sheet => sheet.name.toLowerCase() === name)
+    if (!target) return undefined // Includes external workbook references.
+    source = target
+    ref = qualified[3]
+  }
   const rg = parseA1Range(ref)
-  if (!rg) return []
+  if (!rg) return undefined
   const out: string[] = []
   const append = (v: ExcelJS.CellValue) => {
     if (v == null) return
@@ -376,13 +384,13 @@ function listOptionsOf(formulae: any, ws: ExcelJS.Worksheet, cache: Map<string, 
   }
   if ((rg.bottom - rg.top + 1) * (rg.right - rg.left + 1) <= 1024) {
     for (let r = rg.top; r <= rg.bottom; r++) {
-      const row = ws.findRow(r + 1)
+      const row = source.findRow(r + 1)
       if (!row) continue
       for (let c = rg.left; c <= rg.right; c++) append(row.findCell(c + 1)?.value)
     }
   } else {
     // A list source can itself be a whole column. Do not materialize its empty cells.
-    ws.eachRow((row, r) => {
+    source.eachRow((row, r) => {
       if (r - 1 < rg.top || r - 1 > rg.bottom) return
       row.eachCell((cell, c) => {
         if (c - 1 >= rg.left && c - 1 <= rg.right) append(cell.value)

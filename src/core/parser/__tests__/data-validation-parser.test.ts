@@ -23,6 +23,27 @@ async function makeFixture() {
 }
 
 describe('compact worksheet data validation', () => {
+  it('resolves a quoted cross-sheet list without reading values from the current sheet', async () => {
+    const book = new ExcelJS.Workbook()
+    const ws = book.addWorksheet('Data')
+    ws.getCell('A1').value = 'Wrong 1'
+    ws.getCell('A2').value = 'Wrong 2'
+    ws.getCell('B1').dataValidation = { type: 'list', formulae: ["'it''s! options'!$A$1:$A$2"] }
+    ws.getCell('B2').dataValidation = { type: 'list', formulae: ["'Missing'!$A$1:$A$2"] }
+    const options = book.addWorksheet("It's! Options")
+    options.getCell('A1').value = 'Remote 1'
+    options.getCell('A2').value = 'Remote 2'
+    const { sheets } = await parseWorkbook(await book.xlsx.writeBuffer())
+
+    const rule = findValidationRuleAt(sheets[0], 0, 1)!
+    expect(rule.options).toEqual(['Remote 1', 'Remote 2'])
+    expect(validateCellValue(rule, 'Wrong 1')?.errorStyle).toBe('stop')
+    expect(validateCellValue(rule, 'Remote 2')).toBeNull()
+    const unresolved = findValidationRuleAt(sheets[0], 1, 1)!
+    expect(unresolved.options).toBeUndefined()
+    expect(validateCellValue(unresolved, 'Not independently verifiable')).toBeNull()
+  })
+
   it('keeps a four-column range and its sparse list source without creating cells', async () => {
     const { sheets } = await parseWorkbook(await makeFixture())
     expect(sheets[0].dataValidationRules).toHaveLength(0)

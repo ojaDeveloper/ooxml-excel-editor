@@ -37,9 +37,10 @@ export function validateCellValue(rule: DataValidationRule, value: CellValue): V
   let defaultMsg = ''
   switch (rule.type) {
     case 'list': {
+      if (!rule.options) return null // An unresolved formula is not an empty list.
       const s = stringOf(value)
-      ok = (rule.options ?? []).includes(s)
-      defaultMsg = `只能从下拉列表中选择:${(rule.options ?? []).join('、')}`
+      ok = rule.options.includes(s)
+      defaultMsg = `只能从下拉列表中选择:${rule.options.join('、')}`
       break
     }
     case 'whole': {
