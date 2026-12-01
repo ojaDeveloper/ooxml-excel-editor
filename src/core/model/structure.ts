@@ -20,6 +20,14 @@ export interface StructSnapshot {
   columns: Map<number, ColumnInfo>
   images: ImageAnchor[]
   dimension: { rows: number; cols: number }
+  autoFilterRange?: MergeRange
+  dataValidations?: SheetModel['dataValidations']
+  dataValidationLists?: SheetModel['dataValidationLists']
+  dataValidationRules?: SheetModel['dataValidationRules']
+}
+
+function cloneRange<T extends { range: MergeRange }>(entry: T): T {
+  return { ...entry, range: { ...entry.range } }
 }
 
 /** 拍快照(深克隆;images 浅克隆共享 bytes)。 */
@@ -31,6 +39,10 @@ export function captureStructure(sheet: SheetModel): StructSnapshot {
     columns: new Map([...sheet.columns].map(([k, v]) => [k, { ...v }])),
     images: sheet.images.map(cloneImageAnchor),
     dimension: { ...sheet.dimension },
+    autoFilterRange: sheet.autoFilterRange && { ...sheet.autoFilterRange },
+    dataValidations: sheet.dataValidations?.map(range => ({ ...range })),
+    dataValidationLists: sheet.dataValidationLists?.map(cloneRange),
+    dataValidationRules: sheet.dataValidationRules?.map(cloneRange),
   }
 }
 
@@ -42,6 +54,43 @@ export function restoreStructure(sheet: SheetModel, snap: StructSnapshot): void 
   sheet.columns = new Map([...snap.columns].map(([k, v]) => [k, { ...v }]))
   sheet.images = snap.images.map(cloneImageAnchor)
   sheet.dimension = { ...snap.dimension }
+  sheet.autoFilterRange = snap.autoFilterRange && { ...snap.autoFilterRange }
+  sheet.dataValidations = snap.dataValidations?.map(range => ({ ...range })) ?? []
+  sheet.dataValidationLists = snap.dataValidationLists?.map(cloneRange)
+  sheet.dataValidationRules = snap.dataValidationRules?.map(cloneRange)
+}
+
+function shiftValidationAndFilter(sheet: SheetModel, axis: 'row' | 'col', at: number, count: number, insert: boolean): void {
+  const first = axis === 'row' ? 'top' : 'left'
+  const last = axis === 'row' ? 'bottom' : 'right'
+  const limit = axis === 'row' ? 1_048_575 : 16_383
+  const end = at + count
+  const shift = (range: MergeRange): MergeRange | undefined => {
+    let lo = range[first], hi = range[last]
+    if (insert) {
+      if (lo >= at) lo += count
+      if (hi >= at) hi = Math.min(hi + count, limit)
+    } else {
+      if (lo >= at) lo = lo >= end ? lo - count : at
+      if (hi >= at) hi = hi >= end ? hi - count : at - 1
+    }
+    if (hi < lo) return undefined
+    return { ...range, [first]: lo, [last]: hi }
+  }
+  const shiftEntries = <T extends { range: MergeRange }>(entries: T[] | undefined): T[] | undefined =>
+    entries?.flatMap(entry => {
+      const range = shift(entry.range)
+      return range ? [{ ...entry, range }] : []
+    })
+  if (sheet.autoFilterRange) sheet.autoFilterRange = shift(sheet.autoFilterRange)
+  if (sheet.dataValidations?.length) {
+    sheet.dataValidations = sheet.dataValidations.flatMap(old => {
+      const range = shift(old)
+      return range ? [range] : []
+    })
+  }
+  sheet.dataValidationLists = shiftEntries(sheet.dataValidationLists)
+  sheet.dataValidationRules = shiftEntries(sheet.dataValidationRules)
 }
 
 /** 把 Map<number,T> 的键做插入/删除位移(插入:>=at 加 count;删除:删 [at,at+count) 段、之后键减 count)。 */
@@ -60,6 +109,7 @@ function shiftKeyedMap<T>(map: Map<number, T>, at: number, count: number, mode: 
 
 export function insertRows(sheet: SheetModel, at: number, count: number): void {
   if (count <= 0) return
+  shiftValidationAndFilter(sheet, 'row', at, count, true)
   const next = new Map<string, CellModel>()
   for (const cell of sheet.cells.values()) {
     if (cell.row >= at) cell.row += count
@@ -82,6 +132,7 @@ export function insertRows(sheet: SheetModel, at: number, count: number): void {
 
 export function deleteRows(sheet: SheetModel, at: number, count: number): void {
   if (count <= 0) return
+  shiftValidationAndFilter(sheet, 'row', at, count, false)
   const end = at + count
   const next = new Map<string, CellModel>()
   for (const cell of sheet.cells.values()) {
@@ -113,6 +164,7 @@ export function deleteRows(sheet: SheetModel, at: number, count: number): void {
 
 export function insertCols(sheet: SheetModel, at: number, count: number): void {
   if (count <= 0) return
+  shiftValidationAndFilter(sheet, 'col', at, count, true)
   const next = new Map<string, CellModel>()
   for (const cell of sheet.cells.values()) {
     if (cell.col >= at) cell.col += count
@@ -135,6 +187,7 @@ export function insertCols(sheet: SheetModel, at: number, count: number): void {
 
 export function deleteCols(sheet: SheetModel, at: number, count: number): void {
   if (count <= 0) return
+  shiftValidationAndFilter(sheet, 'col', at, count, false)
   const end = at + count
   const next = new Map<string, CellModel>()
   for (const cell of sheet.cells.values()) {

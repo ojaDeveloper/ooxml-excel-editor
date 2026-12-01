@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest'
+import ExcelJS from 'exceljs'
+import { parseWorkbook } from '../../parser'
+import { workbookToXlsxBytes } from '../../export/xlsx-writer'
 import {
   insertRows,
   deleteRows,
@@ -88,6 +91,41 @@ describe('structure 插入/删除列(E7)', () => {
 })
 
 describe('structure 快照逆 + 守卫', () => {
+  it('moves validation targets and the filter, restores them on undo, and writes them back to XLSX', async () => {
+    const original = new ExcelJS.Workbook()
+    const ws = original.addWorksheet('Data')
+    ws.getCell('C3').value = 'One'
+    ws.getCell('C4').value = 'Two'
+    ws.autoFilter = 'A2:C4'
+    ws.dataValidations.add('C3:C4', { type: 'list', formulae: ['"One,Two"'] })
+    ws.getCell('B2').dataValidation = { type: 'whole', operator: 'between', formulae: [1, 10] }
+    const buffer = await original.xlsx.writeBuffer()
+    const model = await parseWorkbook(buffer)
+    const s = model.sheets[0]
+    const snap = captureStructure(s)
+
+    deleteRows(s, 0, 1)
+    expect(s.cells.get(cellKey(1, 2))?.raw).toBe('One')
+    expect(s.dataValidationRules?.find(rule => rule.type === 'list')?.range).toEqual({ top: 1, left: 2, bottom: 2, right: 2 })
+    deleteCols(s, 1, 1)
+    expect(s.dataValidationRules?.map(rule => rule.type)).toEqual(['list'])
+    insertRows(s, 2, 1)
+    insertCols(s, 0, 1)
+    const range = { top: 1, left: 2, bottom: 3, right: 2 }
+    const filter = { top: 0, left: 1, bottom: 3, right: 2 }
+    expect(s.autoFilterRange).toEqual(filter)
+    expect(s.dataValidations).toEqual([range])
+    expect(s.dataValidationLists?.[0]).toEqual({ range, options: ['One', 'Two'] })
+    const reopened = (await parseWorkbook(await workbookToXlsxBytes(model, { fidelity: 'overlay', sourceBuffer: buffer }))).sheets[0]
+    expect(reopened.autoFilterRange).toEqual(filter)
+    expect(reopened.dataValidationRules?.map(rule => rule.range)).toEqual([range])
+
+    restoreStructure(s, snap)
+    expect(s.autoFilterRange).toEqual({ top: 1, left: 0, bottom: 3, right: 2 })
+    expect(s.dataValidations).toEqual([{ top: 2, left: 2, bottom: 3, right: 2 }])
+    expect(s.dataValidationRules).toHaveLength(2)
+  })
+
   it('captureStructure/restoreStructure:删除后还原 = 原状(含合并/行高/图片)', () => {
     const s = sheet()
     const snap = captureStructure(s)
