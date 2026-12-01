@@ -13,14 +13,20 @@ import type { SheetModel, WorkbookModel } from './types'
 import { cloneCell } from './snapshot'
 import { cloneImageAnchor } from './mutations'
 
+function cloneMap<K, V>(source: Map<K, V>, copy: (value: V) => V): Map<K, V> {
+  const result = new Map<K, V>()
+  source.forEach((value, key) => result.set(key, copy(value)))
+  return result
+}
+
 /** 轻量克隆一张表:编辑会动的字段深克隆,其余(charts/shapes/conditional/DV/pivotTables…)按引用共享。 */
 function cloneSheet(s: SheetModel): SheetModel {
   return {
     ...s, // 共享不可变重负载:charts/shapes/sparklines/conditional/dataValidations/pageSetup/name…
-    cells: new Map(Array.from(s.cells, ([k, c]) => [k, cloneCell(c)])),
+    cells: cloneMap(s.cells, cloneCell),
     merges: s.merges.map((m) => ({ ...m })),
-    rows: new Map(Array.from(s.rows, ([k, v]) => [k, { ...v }])),
-    columns: new Map(Array.from(s.columns, ([k, v]) => [k, { ...v }])),
+    rows: cloneMap(s.rows, v => ({ ...v })),
+    columns: cloneMap(s.columns, v => ({ ...v })),
     images: s.images.map(cloneImageAnchor), // 新锚点对象、共享 bytes(不可变)
     dimension: { ...s.dimension },
     freeze: { ...s.freeze },

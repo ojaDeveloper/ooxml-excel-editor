@@ -22,9 +22,6 @@ import { fileURLToPath, URL } from 'node:url'
 export default defineConfig(({ mode, command }) => {
   const isDemoSite = mode === 'demo'
   const isVue2Build = mode === 'lib-vue2'
-  // 库构建(含 Vue 2 入口) 都把 worker-client 别名成 stub(纯主线程)
-  // → 不预打包 worker → 产物不含 `new Worker(new URL(..., import.meta.url))` (老 webpack/老 vue-cli 不识别),
-  //   也不嵌入 1.4MB exceljs 进 worker chunk. 消费方可自己用 parseWorkbook + 自己包 Worker.
   const isLibBuild = command === 'build' && !isDemoSite
   const isDev = command === 'serve'
   const devTarget: 'vue3' | 'react' | 'vue2' | null = isDev
@@ -69,7 +66,8 @@ export default defineConfig(({ mode, command }) => {
     publicDir: devTarget === 'vue2'
       ? fileURLToPath(new URL('./public', import.meta.url))
       : 'public',
-    worker: { format: 'es' },
+    // A lazy Blob worker must be self-contained, including ExcelJS dynamic imports.
+    worker: { format: 'es', rollupOptions: { output: { inlineDynamicImports: true } } },
     plugins,
     server: {
       host: true,
@@ -83,12 +81,6 @@ export default defineConfig(({ mode, command }) => {
     },
     resolve: {
       alias: [
-        ...(isLibBuild
-          ? [{
-              find: /^(\.\/|@\/composables\/)worker-client$/,
-              replacement: fileURLToPath(new URL('./src/composables/worker-client.stub.ts', import.meta.url)),
-            }]
-          : []),
         // 'vue2' alias 显式指到 compiler-included build (vue.esm.js)
         // lib build 时 rollup output.paths { vue2: 'vue' } 把 'vue2' 重写成 'vue'
         { find: /^vue2$/, replacement: fileURLToPath(new URL('./node_modules/vue2/dist/vue.esm.js', import.meta.url)) },

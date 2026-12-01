@@ -543,7 +543,7 @@ const myEditor: EditorResolver = (cell, pos) => {
 
 现代浏览器(Chrome/Edge 80+、Safari 15+、Firefox 114+,需支持 Canvas / ResizeObserver)。
 
-> **解析线程**:发布的组件库在**主线程**解析(`exceljs` 1.3.2+ 已内联进 dist chunks,运行时动态加载,不重复进你的产物)。本仓库的 demo/dev 额外启用了 **Web Worker** 解析(大文件不卡 UI)。如果你的应用要处理很大的文件,可直接用导出的 `parseWorkbook` 包进你自己的 Worker。
+> **解析线程**：发布的组件和 Demo 对至少 256 KiB 的文件尝试懒加载 **Web Worker**；小文件或不支持 Worker 的环境走同一主线程解析器。宿主 CSP 禁止 Blob Worker 时自动回退；`/core` 的 `parseWorkbook` 始终在调用它的线程执行，调用方也可自行放进 Worker。
 
 ## 范围边界
 

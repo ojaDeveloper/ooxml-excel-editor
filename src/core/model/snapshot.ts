@@ -29,6 +29,7 @@ export interface CellSnapshot {
 
 /** 深克隆 CellModel(raw 的 Date / rich 数组都拷,避免前后快照共享引用) */
 export function cloneCell(c: CellModel): CellModel {
+  if (!(c.raw instanceof Date) && !c.rich) return { ...c }
   return {
     ...c,
     raw: c.raw instanceof Date ? new Date(c.raw.getTime()) : c.raw,
