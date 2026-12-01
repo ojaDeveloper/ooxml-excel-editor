@@ -7,6 +7,7 @@ import { FUNCTIONS } from './functions'
 import { type EvalResult, type Scalar, FErr, ERR, isErr, scalarOf, toNum, toStr } from './values'
 
 export interface RefResolver {
+  date1904?: boolean
   /** 取某格当前计算标量值;sheetName=null=当前表;越界/空 → null。 */
   getCell(sheetName: string | null, row: number, col: number): Scalar
 }
@@ -36,7 +37,7 @@ export function evalAst(node: Node, res: RefResolver): EvalResult {
       const fn = FUNCTIONS[node.name]
       if (!fn) return ERR.name()
       const args = node.args.map((a) => evalAst(a, res))
-      try { return fn(args) } catch { return ERR.value() }
+      try { return fn(args, res.date1904) } catch { return ERR.value() }
     }
   }
 }

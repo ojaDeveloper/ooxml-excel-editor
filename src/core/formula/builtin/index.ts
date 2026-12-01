@@ -32,12 +32,14 @@ function usesRangeIndex(p: Prec): boolean {
 }
 
 export class BuiltinFormulaEngine implements FormulaEngine {
+  private date1904 = false
   private sheets: { name: string; cells: Map<string, EngCell>; rows: number; cols: number }[] = []
   private nameToIndex = new Map<string, number>()
   private dependents = new Map<string, Set<string>>() // 前驱格 key → 依赖它的公式格 key 集合
   private rangeDependents = new Map<number, Map<string, Prec[]>>()
 
   setSheets(wb: WorkbookModel): void {
+    this.date1904 = wb.date1904
     this.sheets = []
     this.nameToIndex.clear()
     this.dependents.clear()
@@ -180,6 +182,7 @@ export class BuiltinFormulaEngine implements FormulaEngine {
       computing.add(key)
       const sheetIdx = Number(key.slice(0, key.indexOf(':')))
       const resolver: RefResolver = {
+        date1904: this.date1904,
         getCell: (sheetName, row, col) => {
           const si = sheetName == null ? sheetIdx : this.nameToIndex.get(sheetName)
           if (si == null) return ERR.ref()

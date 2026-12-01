@@ -3,8 +3,9 @@
  * 约定:每个函数收已求值的参数(EvalResult[]),返回 Scalar。错误就近传播。
  */
 import { type EvalResult, type Scalar, FErr, ERR, isErr, isMatrix, flatten, scalarOf, toNum, toStr, toBool, numToStr } from './values'
+import { formatValue } from '../../format/number-format'
 
-export type FnImpl = (args: EvalResult[]) => Scalar
+export type FnImpl = (args: EvalResult[], date1904?: boolean) => Scalar
 
 // ---------- 取数辅助 ----------
 function nums(args: EvalResult[]): number[] | FErr {
@@ -76,7 +77,14 @@ const SUBSTITUTE: FnImpl = (a) => { const s = str1(a[0]), o = str1(a[1]), nw = s
 const FIND: FnImpl = (a) => { const sub = str1(a[0]), s = str1(a[1]); if (isErr(sub)) return sub; if (isErr(s)) return s; const start = a[2] != null ? num1(a[2]) : 1; if (isErr(start)) return start; const i = s.indexOf(sub, start - 1); return i < 0 ? ERR.value() : i + 1 }
 const SEARCH: FnImpl = (a) => { const sub = str1(a[0]), s = str1(a[1]); if (isErr(sub)) return sub; if (isErr(s)) return s; const start = a[2] != null ? num1(a[2]) : 1; if (isErr(start)) return start; const i = s.toLowerCase().indexOf(sub.toLowerCase(), start - 1); return i < 0 ? ERR.value() : i + 1 }
 const VALUE: FnImpl = (a) => { const n = num1(a[0]); return n }
-const TEXTFN: FnImpl = (a) => { const s = str1(a[0]); return isErr(s) ? s : s } // TEXT(简化:不做格式串,返回原文本)
+const TEXTFN: FnImpl = (a, date1904) => {
+  if (a.length !== 2) return ERR.value()
+  const value = num1(a[0]), code = scalarOf(a[1])
+  if (isErr(value)) return value
+  if (isErr(code)) return code
+  if (typeof code !== 'string') return ERR.value()
+  return code === '' ? '' : formatValue(value, code, date1904).text
+}
 
 // ---------- 信息 ----------
 const ISNUMBER: FnImpl = (a) => typeof scalarOf(a[0]) === 'number'
