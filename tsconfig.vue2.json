@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["src/*"],
+      "vue": ["./node_modules/vue2/types/index.d.ts"]
+    }
+  },
+  "include": ["src/vue2/**/*.ts", "src/env.d.ts"],
+  "exclude": ["src/**/__tests__/**"]
+}

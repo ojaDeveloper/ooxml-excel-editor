@@ -35,6 +35,7 @@
   "files": [
     "dist",
     "vue2.js",
+    "vue2.d.ts",
     "core.js",
     "CHANGELOG.md"
   ],
@@ -54,6 +55,7 @@
       "import": "./dist/react.js"
     },
     "./vue2": {
+      "types": "./vue2.d.ts",
       "import": "./dist/vue2.js"
     },
     "./core": {

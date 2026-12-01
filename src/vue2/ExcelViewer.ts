@@ -22,7 +22,7 @@
 // build 时 rollup external @vue/composition-api, 让消费者自己解析.
 import {
   defineComponent,
-  h,
+  h as compositionH,
   ref,
   reactive,
   computed,
@@ -33,8 +33,9 @@ import {
   nextTick,
   getCurrentInstance,
   type PropType,
-  type VNode,
 } from '@vue/composition-api'
+import type Vue from 'vue'
+import type { CreateElement, VNode, VueConstructor } from 'vue'
 import type { ExportConfig } from '@/components/export-types'
 import type { ResolvedToolbarItem } from '@/components/toolbar-types'
 import { TOOLBAR_ICONS, svgWrap } from '@/components/toolbar-icons'
@@ -76,6 +77,8 @@ import { useExcelDocumentVue2 } from './use-excel-document'
 import { estimateWorkbookBytes, readHeapUsed, formatBytes } from '@/core/model/size-estimate'
 import './excel-viewer.css'
 
+const h = compositionH as unknown as CreateElement
+
 /** 字符串 ref 工厂 — render 时挂 string ref (`{ ref: slot.refName }`), Vue 把 DOM 放进 vm.$refs.
  *  为什么不用 function/callback ref?
  *    回调 ref 是 Vue 3 引入、Vue 2.7 backport. Vue 2.6 的 vnode ref 只认字符串 ——
@@ -97,7 +100,7 @@ function ce<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string): 
   return el
 }
 
-export default defineComponent({
+const ExcelViewer = defineComponent({
   name: 'OoxmlExcelViewer',
   props: {
     src: { type: [String, Object, Blob, ArrayBuffer, Uint8Array] as PropType<ExcelSource>, default: undefined },
@@ -216,9 +219,8 @@ export default defineComponent({
       if (!p) return '加载中…'
       switch (p.stage) {
         case 'read': return '读取文件'
-        case 'unzip': return '解压'
         case 'parse': return '解析'
-        case 'finalize': return '处理图片'
+        case 'build': return '构建视图'
         default: return '加载中…'
       }
     })
@@ -1524,3 +1526,5 @@ export default defineComponent({
     ])
   },
 })
+
+export default ExcelViewer as unknown as VueConstructor<Vue & ViewerApi>

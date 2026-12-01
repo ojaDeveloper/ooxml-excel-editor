@@ -35,10 +35,18 @@ export default defineConfig(({ mode, command }) => {
     ...(usePluginVue2 ? [vue2()] : [vue(), react()]),
     ...(isLibBuild
       ? [dts({
-          include: ['src/**/*.ts', 'src/**/*.tsx', 'src/**/*.vue'],
-          exclude: ['src/**/__tests__/**', 'src/main.ts', 'src/App.vue', 'src/env.d.ts', 'src/react-demo/**', 'src/vue2/**'],
-          insertTypesEntry: true,
-          tsconfigPath: './tsconfig.json',
+          ...(isVue2Build ? {
+            entryRoot: 'src',
+            include: ['src/vue2/index.ts', 'src/vue2/ExcelViewer.ts'],
+            aliasesExclude: ['vue', '@vue/composition-api'],
+            exclude: ['src/**/__tests__/**'],
+            tsconfigPath: './tsconfig.vue2.json',
+          } : {
+            include: ['src/**/*.ts', 'src/**/*.tsx', 'src/**/*.vue'],
+            exclude: ['src/**/__tests__/**', 'src/main.ts', 'src/App.vue', 'src/env.d.ts', 'src/react-demo/**', 'src/vue2/**'],
+            insertTypesEntry: true,
+            tsconfigPath: './tsconfig.json',
+          }),
         })]
       : []),
   ]
