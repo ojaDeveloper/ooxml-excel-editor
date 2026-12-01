@@ -54,7 +54,7 @@ function run(label: string, url: string, canvasSel: string, renderAreaSel: strin
     expect(await call(page, handle, 'getCellValue', 5, 2)).toBe('苹果') // 可撤销
   })
 
-  test(`${label}: 整数校验拦截非法输入(stop)→ 弹出错提示、值不变;改合法值后写入`, async ({ page }) => {
+  test(`${label}: 整数校验拦截非法输入(stop)→ 弹出错提示、值不变;改合法值后写入`, async ({ page }, testInfo) => {
     await page.goto(url)
     await page.locator('input[type="file"]').first().setInputFiles(FIXTURE)
     await expect(page.locator(canvasSel)).toBeVisible({ timeout: 20_000 })
@@ -74,15 +74,29 @@ function run(label: string, url: string, canvasSel: string, renderAreaSel: strin
     // 弹出错模态,值仍为 50(未写入)
     const mask = page.locator('.ooxml-validation-mask')
     await expect(mask).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('validation-dialog.png') })
     await expect(mask).toContainText('请输入 1 到 100 的整数')
     expect(await call(page, handle, 'getCellValue', 5, 4)).toBe(50)
-    await mask.locator('[data-ok]').click() // 关提示,编辑器仍在
+    const dialog = mask.getByRole('alertdialog', { name: '越界' })
+    const confirm = dialog.getByRole('button', { name: '知道了' })
+    await expect(confirm).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(confirm).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(editor).toBeFocused()
 
     // 改成合法值 80 → 提交成功写入
     await editor.fill('80')
     await editor.press('Enter')
     await expect(editor).toBeHidden()
     expect(await call(page, handle, 'getCellValue', 5, 4)).toBe(80)
+    const grid = page.getByRole('grid', { name: 'S' })
+    await expect(grid).toBeFocused()
+    await page.keyboard.press('ArrowUp')
+    const active = grid.getByRole('gridcell')
+    await expect(active).toHaveAttribute('aria-colindex', '5')
+    await expect(grid).toHaveAttribute('aria-activedescendant', (await active.getAttribute('id'))!)
   })
 
   test(`${label}: invalid clipboard batch does not change any destination cell`, async ({ page }, testInfo) => {

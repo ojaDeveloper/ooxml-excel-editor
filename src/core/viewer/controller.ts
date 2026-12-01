@@ -42,6 +42,7 @@ import { PasteConfigDialogHost } from './paste-config-host'
 import { ReadOnlyPromptHost } from './readonly-prompt-host'
 import { ValidationPromptHost } from './validation-prompt-host'
 import { findValidationRuleAt } from '../edit/data-validation'
+import { GridAccessibility } from './grid-accessibility'
 import { ConditionalFormatDialogHost } from './conditional-format-dialog-host'
 import { NumberFormatDialogHost } from './number-format-dialog-host'
 import { CommentDialogHost } from './comment-dialog-host'
@@ -268,6 +269,7 @@ export class ViewerController {
   private pasteConfigDialog = new PasteConfigDialogHost()
   private readonlyPrompt = new ReadOnlyPromptHost()
   private validationPrompt = new ValidationPromptHost()
+  private readonly gridAccessibility: GridAccessibility
   private cfDialog = new ConditionalFormatDialogHost()
   private numFmtDialog = new NumberFormatDialogHost()
   private commentDialog = new CommentDialogHost()
@@ -422,6 +424,7 @@ export class ViewerController {
     private els: ViewerControllerEls,
     private hooks: ViewerControllerHooks,
   ) {
+    this.gridAccessibility = new GridAccessibility(els.scroller)
     this.overlays = new OverlayManager(els.overlays, (file) => this.attachmentDialog.open(file))
     const host: ExporterHost = {
       getWorkbook: () => this.workbook,
@@ -544,7 +547,12 @@ export class ViewerController {
     r.setSelection(this.getSelection())
     r.setExtraSelection(this.selRanges) // 不连续多选附加区(1.13.0)
     r.render(this.view)
-    if (this.sheet) this.overlays.position(this.sheet, r, this.view)
+    if (this.sheet) {
+      this.overlays.position(this.sheet, r, this.view)
+      const active = this.selActive ?? { row: 0, col: 0 }
+      this.gridAccessibility.update(this.sheet.name, this.sheet.dimension.rows, this.sheet.dimension.cols,
+        active.row, active.col, r.cellText(active.row, active.col), !this.isCellEditable(active.row, active.col))
+    }
     this.editorHost.position() // 活动编辑器随滚动/缩放跟随(无则 no-op)
     this.updateValidationBubble() // 输入提示气泡随选区/滚动跟手(无则 no-op)
     if (this.taskPane.isOpen()) this.taskPane.refresh() // 任务窗格随选区/滚动更新(签名去重)
@@ -764,6 +772,7 @@ export class ViewerController {
     this.els.scroller.removeEventListener('touchmove', this.onTouchMoveHandler)
     this.els.scroller.removeEventListener('touchend', this.onTouchEndHandler)
     this.overlays.dispose()
+    this.gridAccessibility.dispose()
     this.editorHost.dispose()
     this.menuHost.dispose()
     this.lightbox.dispose()
@@ -1805,6 +1814,11 @@ export class ViewerController {
   }
 
   onKeyDown(e: KeyboardEvent): void {
+    if (this.renderer && !this.selActive && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+      this.selectCell(0, 0)
+      e.preventDefault()
+      return
+    }
     // Esc 退出格式刷(1.12.0)
     if (e.key === 'Escape' && this.painterStyle) {
       this.cancelFormatPainter()

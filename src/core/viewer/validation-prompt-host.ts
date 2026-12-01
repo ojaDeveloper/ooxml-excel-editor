@@ -7,6 +7,7 @@
 export type ValidationErrorStyle = 'stop' | 'warning' | 'information'
 
 const ICON: Record<ValidationErrorStyle, string> = { stop: '⛔', warning: '⚠️', information: 'ℹ️' }
+let dialogSequence = 0
 
 export class ValidationPromptHost {
   private el: HTMLElement | null = null
@@ -27,6 +28,7 @@ export class ValidationPromptHost {
     this.closeToast()
     const t = document.createElement('div')
     t.className = 'ooxml-validation-toast'
+    t.setAttribute('role', 'status')
     t.style.cssText = "position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:10001;background:#fff7e6;border:1px solid #ffd591;color:#874d00;border-radius:8px;padding:9px 16px;box-shadow:0 6px 24px rgba(0,0,0,.16);font:13px/1.5 -apple-system,'Segoe UI','Microsoft YaHei',sans-serif;max-width:80vw"
     t.textContent = `${ICON[style]} ${title ? title + ':' : ''}${message}`
     document.body.appendChild(t)
@@ -47,10 +49,15 @@ export class ValidationPromptHost {
     mask.className = 'ooxml-validation-mask'
     mask.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(0,0,0,.32);display:flex;align-items:center;justify-content:center;'
     const card = document.createElement('div')
+    const id = 'ooxml-validation-' + ++dialogSequence
+    card.setAttribute('role', 'alertdialog')
+    card.setAttribute('aria-modal', 'true')
+    card.setAttribute('aria-labelledby', id + '-title')
+    card.setAttribute('aria-describedby', id + '-message')
     card.style.cssText = "width:380px;max-width:92vw;background:#fff;border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.25);font:13px/1.5 -apple-system,'Segoe UI','Microsoft YaHei',sans-serif;color:#1f2329;overflow:hidden"
     card.innerHTML = [
-      `<div style="display:flex;align-items:center;gap:8px;padding:13px 16px;border-bottom:1px solid #eef0f2;font-weight:600">⛔ ${escapeHtml(title || '输入不符合限制条件')}</div>`,
-      `<div style="padding:16px;color:#475467">${escapeHtml(message)}</div>`,
+      `<div id="${id}-title" style="display:flex;align-items:center;gap:8px;padding:13px 16px;border-bottom:1px solid #eef0f2;font-weight:600"><span aria-hidden="true">⛔</span> ${escapeHtml(title || '输入不符合限制条件')}</div>`,
+      `<div id="${id}-message" style="padding:16px;color:#475467">${escapeHtml(message)}</div>`,
       '<div style="display:flex;justify-content:flex-end;padding:12px 16px;background:#fafbfc;border-top:1px solid #eef0f2">',
       '<button data-ok style="height:30px;padding:0 16px;border:1px solid #1b7f4d;border-radius:5px;background:#21a366;color:#fff;cursor:pointer">知道了</button>',
       '</div>',
@@ -59,14 +66,27 @@ export class ValidationPromptHost {
     document.body.appendChild(mask)
     this.el = mask
     // Enter/Esc 关弹窗:阻断传播 + 默认,避免泄漏给后面的编辑器再次触发提交
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); this.close() } }
-    card.querySelector('[data-ok]')?.addEventListener('click', () => this.close())
-    mask.addEventListener('mousedown', (e) => { if (e.target === mask) this.close() })
+    const ok = card.querySelector<HTMLButtonElement>('[data-ok]')!
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && e.key !== 'Enter' && e.key !== 'Tab') return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Tab') ok.focus()
+      else this.close()
+    }
+    const onFocus = (e: FocusEvent) => { if (!card.contains(e.target as Node)) ok.focus() }
+    ok.addEventListener('click', () => this.close())
+    mask.addEventListener('mousedown', (e) => { if (e.target === mask) { e.preventDefault(); this.close() } })
     document.addEventListener('keydown', onKey, true)
-    this.cleanup = () => document.removeEventListener('keydown', onKey, true)
+    document.addEventListener('focusin', onFocus)
+    this.cleanup = () => {
+      document.removeEventListener('keydown', onKey, true)
+      document.removeEventListener('focusin', onFocus)
+    }
+    ok.focus({ preventScroll: true })
   }
 
-  close(): void {
+  close(restoreFocus = true): void {
     this.cleanup?.()
     this.cleanup = null
     this.el?.remove()
@@ -74,7 +94,7 @@ export class ValidationPromptHost {
     // 焦点还给弹窗前的元素(编辑器),让用户接着改
     const pf = this.prevFocus
     this.prevFocus = null
-    if (pf && typeof pf.focus === 'function') setTimeout(() => pf.focus(), 0)
+    if (restoreFocus && pf?.isConnected) pf.focus({ preventScroll: true })
   }
 
   /** 选中带输入提示的格时,在视口坐标 (x,y) 处弹黄色气泡(x,y = 该格右下角附近)。 */
@@ -101,7 +121,7 @@ export class ValidationPromptHost {
   }
 
   dispose(): void {
-    this.close()
+    this.close(false)
     this.closeToast()
     this.hideInputBubble()
   }
