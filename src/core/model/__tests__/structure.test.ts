@@ -97,7 +97,9 @@ describe('structure 快照逆 + 守卫', () => {
     ws.getCell('C3').value = 'One'
     ws.getCell('C4').value = 'Two'
     ws.autoFilter = 'A2:C4'
-    ws.dataValidations.add('C3:C4', { type: 'list', formulae: ['"One,Two"'] })
+    const list = { type: 'list', formulae: ['"One,Two"'] } as const
+    ws.getCell('C3').dataValidation = { ...list, formulae: [...list.formulae] }
+    ws.getCell('C4').dataValidation = { ...list, formulae: [...list.formulae] }
     ws.getCell('B2').dataValidation = { type: 'whole', operator: 'between', formulae: [1, 10] }
     const buffer = await original.xlsx.writeBuffer()
     const model = await parseWorkbook(buffer)
