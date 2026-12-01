@@ -203,6 +203,49 @@ describe('xlsx-writer 往返(从模型重建 → 重解析,值/样式/合并/几
 })
 
 describe('xlsx-writer overlay 高保真(重载原件叠加;F3)', () => {
+  it('round-trips removed notes and rules, unhidden dimensions and the modeled filter', async () => {
+    const source = new ExcelJS.Workbook()
+    const ws = source.addWorksheet('Data')
+    ws.getCell('A1').value = 'Header'
+    ws.getCell('A1').note = 'Keep this'
+    ws.getCell('A2').value = 'Edited row'
+    ws.getCell('A2').note = 'Remove this'
+    ws.getCell('A3').note = 'Remove this blank cell'
+    ws.getRow(2).hidden = true
+    ws.getColumn(1).hidden = true
+    ws.autoFilter = 'A1:A3'
+    ws.getCell('A1').dataValidation = { type: 'list', formulae: ['"One,Two"'] }
+    ws.getCell('A2').dataValidation = { type: 'whole', operator: 'between', formulae: [1, 10] }
+    const sourceBuffer = await source.xlsx.writeBuffer()
+    const model = await parseWorkbook(sourceBuffer)
+    const sheet = model.sheets[0]
+    sheet.cells.get(cellKey(1, 0))!.comment = undefined
+    sheet.cells.delete(cellKey(2, 0))
+    sheet.rows.get(1)!.hidden = false
+    sheet.columns.get(0)!.hidden = false
+    sheet.dataValidationRules = sheet.dataValidationRules!.filter(rule => rule.type === 'list')
+    sheet.autoFilterRange = { top: 0, left: 0, bottom: 1, right: 0 }
+
+    for (const fidelity of ['overlay', 'rebuild'] as const) {
+      const output = await workbookToXlsxBlob(model, { fidelity, sourceBuffer })
+      const reopened = (await parseWorkbook(await output.arrayBuffer())).sheets[0]
+      expect(reopened.cells.get(cellKey(0, 0))?.comment, fidelity).toBe('Keep this')
+      expect(reopened.cells.get(cellKey(1, 0))?.comment, fidelity).toBeUndefined()
+      expect(reopened.cells.get(cellKey(2, 0))?.comment, fidelity).toBeUndefined()
+      expect(reopened.rows.get(1)?.hidden, fidelity).not.toBe(true)
+      expect(reopened.columns.get(0)?.hidden, fidelity).not.toBe(true)
+      expect(reopened.dataValidationRules?.map(rule => rule.type), fidelity).toEqual(['list'])
+      expect(reopened.autoFilterRange, fidelity).toEqual(sheet.autoFilterRange)
+    }
+
+    sheet.dataValidationRules = undefined
+    sheet.autoFilterRange = undefined
+    const cleared = await workbookToXlsxBlob(model, { fidelity: 'overlay', sourceBuffer })
+    const reopened = (await parseWorkbook(await cleared.arrayBuffer())).sheets[0]
+    expect(reopened.dataValidationRules ?? []).toHaveLength(0)
+    expect(reopened.autoFilterRange).toBeUndefined()
+  })
+
   it('overlay 与 rebuild 都保留原件条件格式(1.9.0 起 rebuild 也按模型回写);两者都反映编辑值', async () => {
     const src = loadSample()
     const model = await parseWorkbook(src) // 样例首表有 2 条条件格式

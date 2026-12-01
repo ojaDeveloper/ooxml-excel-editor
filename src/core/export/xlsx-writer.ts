@@ -338,6 +338,7 @@ function writePageSetupTo(ws: any, sheet: SheetModel): void {
 }
 
 function writeSheet(ws: any, sheet: SheetModel, wb: any): void {
+  writeAutoFilterTo(ws, sheet)
   // 列宽(px → 字符)/隐藏
   for (const [c, info] of sheet.columns) {
     const col = ws.getColumn(c + 1)
@@ -393,6 +394,15 @@ const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 
 /** overlay:把编辑后模型的 值/样式/合并/行高列宽/冻结 叠加到已加载的原始工作表(保留其余原件部分)。 */
 function applyModelOntoSheet(ws: any, sheet: SheetModel): void {
+  const original = ws.model
+  // ExcelJS has no note deletion API; its note setter always creates a Note.
+  for (const row of original.rows) {
+    for (const cell of row.cells) {
+      if (!cell.comment) continue
+      const ec = ws.getCell(cell.address)
+      if (!sheet.cells.get(cellKey(ec.row - 1, ec.col - 1))?.comment) ec._comment = undefined
+    }
+  }
   const live = new Set(sheet.cells.keys())
   // 清掉原件里有、模型里没有的格(被删/清空)
   ws.eachRow({ includeEmpty: false }, (row: any, rNum: number) => {
@@ -409,7 +419,7 @@ function applyModelOntoSheet(ws: any, sheet: SheetModel): void {
     if (cell.comment) ec.note = cell.comment
   }
   // 合并:先拆原有,再按模型合
-  for (const m of [...(ws.model?.merges ?? [])]) {
+  for (const m of original.merges) {
     try {
       ws.unMergeCells(m)
     } catch {
@@ -426,12 +436,12 @@ function applyModelOntoSheet(ws: any, sheet: SheetModel): void {
   for (const [c, info] of sheet.columns) {
     const col = ws.getColumn(c + 1)
     col.width = Math.max(0, (info.width - 5) / DEFAULT_MDW)
-    if (info.hidden) col.hidden = true
+    col.hidden = !!info.hidden
   }
   for (const [r, info] of sheet.rows) {
     const row = ws.getRow(r + 1)
     row.height = info.height / PX_PER_POINT
-    if (info.hidden) row.hidden = true
+    row.hidden = !!info.hidden
   }
   if (sheet.freeze && (sheet.freeze.frozenRows || sheet.freeze.frozenCols)) {
     ws.views = [{ state: 'frozen', xSplit: sheet.freeze.frozenCols, ySplit: sheet.freeze.frozenRows }]
@@ -441,10 +451,14 @@ function applyModelOntoSheet(ws: any, sheet: SheetModel): void {
   writeConditionalFormatting(ws, sheet)
   // 页面设置 + 分页符(1.16.0;overlay 也回写 —— 用户改了才有 pageSetup,没改则模型里就是原件解析值)
   writePageSetupTo(ws, sheet)
-  // 数据有效性(overlay 也按模型回写:原件解析的 + 用户新建的都在 dataValidationRules,逐格覆盖设置)
+  writeAutoFilterTo(ws, sheet)
   writeDataValidationsTo(ws, sheet)
   // 工作表保护 + 允许编辑区域(1.16.0 审阅选项卡)
   writeSheetProtectionTo(ws, sheet)
+}
+
+function writeAutoFilterTo(ws: any, sheet: SheetModel): void {
+  ws.autoFilter = sheet.autoFilterRange ? rangeRef(sheet.autoFilterRange) : undefined
 }
 
 /**
@@ -480,8 +494,9 @@ function writeSheetProtectionTo(ws: any, sheet: SheetModel): void {
 /** 数据有效性 → ExcelJS `dataValidations.add(range, dv)`(rebuild + overlay 共用;单一真相源 = sheet.dataValidationRules)。 */
 function writeDataValidationsTo(ws: any, sheet: SheetModel): void {
   const rules = sheet.dataValidationRules
-  if (!rules?.length || !ws.dataValidations?.add) return
-  for (const rule of rules) {
+  if (!ws.dataValidations?.add) return
+  ws.dataValidations.model = {}
+  for (const rule of rules ?? []) {
     const dv: Record<string, unknown> = { type: rule.type, allowBlank: !!rule.allowBlank }
     if (rule.operator) dv.operator = rule.operator
     dv.formulae = rule.type === 'list' && !rule.formulae?.length
