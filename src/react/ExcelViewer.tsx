@@ -29,10 +29,6 @@ import type { FormulaEngineFactory } from '@/core/formula/engine'
 import type { CellChangePayload, DimChangePayload, DirtyChangePayload, ImageChangePayload, StructChangePayload } from '@/core/edit/edit-controller'
 import type { CellSnapshot } from '@/core/model/snapshot'
 import type { CellInspection } from '@/core/model/inspect'
-import { applyStyleTemplate } from '@/core/template/style-overlay'
-import { loadArrayBuffer } from '@/core/loader'
-import { detectFormat, finalizeImages } from '@/core/finalize'
-import { parseInWorker } from '@/composables/worker-client'
 import { jsonToWorkbook, isWorkbookModel, type JsonInput, type JsonLoadOptions } from '@/core/loader-json'
 import type { ExportProgress } from '@/core/progress'
 import { ExportProgressOverlay } from './ExportProgressOverlay'
@@ -352,7 +348,7 @@ function fmtNum(n: number): string {
 }
 
 export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(function ExcelViewer(props, ref) {
-  const { loading, error, workbook, progress, load, loadModel, sourceBuffer } = useExcelDocument()
+  const { loading, error, workbook, progress, load, loadModel, loadTemplate, sourceBuffer } = useExcelDocument()
 
   // ---- 标题栏信息:源文件大小(精确)/ 数据体积估算(确定性)/ JS 堆增量(Chromium 粗略)----
   const fileSize = sourceBuffer?.byteLength ?? null
@@ -655,17 +651,6 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
     const tplSrc = effectiveTemplateSrc
     const initDataWb = resolveWb(props.workbook)
 
-    async function parseTemplate(src: ExcelSource): Promise<WorkbookModel> {
-      const buffer = await loadArrayBuffer(src)
-      const fmt = detectFormat(buffer)
-      if (fmt === 'xls') throw new Error('模板文件是旧版 .xls 或加密,仅支持 .xlsx/.xlsm')
-      if (fmt === 'not-zip') throw new Error('模板文件不是有效的 .xlsx(非 ZIP 包)')
-      if (fmt === 'empty') throw new Error('模板文件为空')
-      const model = await parseInWorker(buffer)
-      finalizeImages(model)
-      return model
-    }
-
     async function run() {
       if (props.src) {
         if (tplSrc) console.warn('[ooxml-excel-editor] templateFile 只在 workbook (JSON / 模型) 数据源下生效;xlsx 数据源已自带格式,模板已忽略.')
@@ -673,14 +658,7 @@ export const ExcelViewer = forwardRef<ExcelViewerHandle, ExcelViewerProps>(funct
         return
       }
       if (initDataWb && tplSrc) {
-        try {
-          const tplWb = await parseTemplate(tplSrc)
-          const merged = applyStyleTemplate(initDataWb, tplWb)
-          loadModel(merged, effectiveTransform)
-        } catch (e) {
-          console.error('[ooxml-excel-editor] 模板加载失败,降级为纯 JSON 渲染:', e)
-          loadModel(initDataWb, effectiveTransform)
-        }
+        await loadTemplate(initDataWb, tplSrc, effectiveTransform)
         return
       }
       if (initDataWb) {

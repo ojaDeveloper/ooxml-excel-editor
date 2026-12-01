@@ -2,11 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { ExcelPlugin, ExcelPluginContext, OverlayContext, PermissionDeniedPayload, PluginEvent, ToolbarItem, ViewerApi } from '@/core/plugin'
 import { PluginOverlayHost } from '@/core/viewer/plugin-overlay'
-import { loadArrayBuffer, type ExcelSource } from '@/core/loader'
+import type { ExcelSource } from '@/core/loader'
 import { jsonToWorkbook, isWorkbookModel, type JsonInput, type JsonLoadOptions } from '@/core/loader-json'
-import { applyStyleTemplate } from '@/core/template/style-overlay'
-import { detectFormat, finalizeImages } from '@/core/finalize'
-import { parseInWorker } from '@/composables/worker-client'
 import type {
   CellModel,
   CellStyleFn,
@@ -31,7 +28,6 @@ import { estimateWorkbookBytes, readHeapUsed } from '@/core/model/size-estimate'
 import type { FormulaEngineFactory } from '@/core/formula/engine'
 import type { CellChangePayload, DimChangePayload, DirtyChangePayload, ImageChangePayload, StructChangePayload } from '@/core/edit/edit-controller'
 import type { EditorResolver, CellEditorFactory } from '@/core/edit/editor-context'
-import { revokeImages } from '@/core/finalize'
 import type { ImageExportOptions, PdfExportOptions, PrintOptions } from '@/core/export'
 import type { XlsxExportOptions } from '@/core/export/xlsx-writer'
 import ViewerToolbar from './ViewerToolbar.vue'
@@ -281,7 +277,7 @@ const emit = defineEmits<{
   (e: 'update:cellImageFit', value: 'fill' | 'contain' | 'cover'): void
 }>()
 
-const { loading, error, workbook, load, loadModel, progress, sourceBuffer } = useExcelDocument()
+const { loading, error, workbook, load, loadModel, loadTemplate, disposeDocument, progress, sourceBuffer } = useExcelDocument()
 
 // ---- 标题栏信息:源文件大小(精确)/ 数据体积估算(确定性)/ JS 堆增量(Chromium 粗略)----
 const fileSize = computed(() => sourceBuffer.value?.byteLength ?? null)
@@ -334,17 +330,6 @@ const displayFileName = computed(() => {
 /**
  * 解析一个 .xlsx 源(File / Blob / ArrayBuffer / URL)成 WorkbookModel,**不**改 activeWorkbook —— 用作模板加载。
  */
-async function parseTemplateFile(src: ExcelSource): Promise<WorkbookModel> {
-  const buffer = await loadArrayBuffer(src)
-  const fmt = detectFormat(buffer)
-  if (fmt === 'xls') throw new Error('模板文件是旧版 .xls 或加密,仅支持 .xlsx/.xlsm')
-  if (fmt === 'not-zip') throw new Error('模板文件不是有效的 .xlsx(非 ZIP 包)')
-  if (fmt === 'empty') throw new Error('模板文件为空')
-  const model = await parseInWorker(buffer)
-  finalizeImages(model)
-  return model
-}
-
 /**
  * 统一的数据/模板加载入口(P3 重设计 2026-06-08)。
  *   - `:src`(xlsx)→ 直接 load;若同时设了 `:templateFile`,console.warn 并忽略(xlsx 自带格式)
@@ -363,14 +348,7 @@ async function runInitialLoad() {
   }
 
   if (initDataWb && tplSrc) {
-    try {
-      const tplWb = await parseTemplateFile(tplSrc)
-      const merged = applyStyleTemplate(initDataWb, tplWb)
-      loadModel(merged, effectiveTransform)
-    } catch (e) {
-      console.error('[ooxml-excel-editor] 模板加载失败,降级为纯 JSON 渲染:', e)
-      loadModel(initDataWb, effectiveTransform)
-    }
+    await loadTemplate(initDataWb, tplSrc, effectiveTransform)
     return
   }
 
@@ -521,7 +499,7 @@ onBeforeUnmount(() => {
   settingsHost.dispose()
   pluginOverlayHost?.dispose()
   pluginCleanups.forEach((fn) => fn())
-  if (workbook.value) revokeImages(workbook.value)
+  disposeDocument()
 })
 
 // src / workbook / templateFile / runtimeTemplate 任一变化 → 重跑统一入口
