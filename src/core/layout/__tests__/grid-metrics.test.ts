@@ -94,3 +94,14 @@ describe('GridMetrics 虚拟范围(滚动出空行/列)', () => {
     expect(r1).toBe(99) // vRows-1,而非 dimension 的 9
   })
 })
+
+it('jumps over leading, wide intermediate and trailing zero-height row runs', () => {
+  const hidden = { height: 20, hidden: true }
+  const rows = new Map(Array.from({ length: 100_000 }, (_, row) => [row, hidden] as const))
+  rows.delete(2)
+  rows.delete(99_990)
+  const m = new GridMetrics(makeSheet({ dimension: { rows: 100_000, cols: 1 }, rows }), 1, 100_010)
+  expect([0, 2, 3, 99_990, 99_991, 100_005].map(row => m.nextVisibleRow(row)))
+    .toEqual([2, 2, 99_990, 99_990, 100_000, 100_005])
+  expect(m.rowTop(99_990)).toBe(20)
+})

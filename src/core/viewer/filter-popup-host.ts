@@ -28,6 +28,9 @@ const BTN = 'height:27px;padding:0 12px;border:1px solid #d0d3d6;border-radius:5
 const OK = 'height:27px;padding:0 12px;border:1px solid #21a366;border-radius:5px;background:#21a366;color:#fff;cursor:pointer;font:inherit;font-size:12px'
 const INP = 'height:26px;padding:0 8px;border:1px solid #d0d5dd;border-radius:4px;font:inherit;box-sizing:border-box'
 const SEL = `${INP};background:#fff;cursor:pointer`
+const VALUE_ROW_HEIGHT = 26
+const VALUE_LIST_HEIGHT = 220
+const VALUE_OVERSCAN = 5
 function esc(s: string): string { return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string) }
 function opts(labels: Record<string, string>, sel?: string): string {
   return Object.entries(labels).map(([v, t]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${t}</option>`).join('')
@@ -51,7 +54,12 @@ export class FilterPopupHost {
     if (typeof document === 'undefined') return
     this.close()
     this.o = o
-    this.checked = new Set(o.selected.length ? o.selected : o.values)
+    if (o.selected.length) {
+      const selected = new Set(o.selected)
+      this.checked = new Set(o.values.filter(v => selected.has(v)))
+    } else {
+      this.checked = new Set(o.values)
+    }
     this.search = ''
     this.tab = o.initialTab ?? (o.condActive ? 'condition' : 'values')
     const root = document.createElement('div')
@@ -96,34 +104,77 @@ export class FilterPopupHost {
     body.innerHTML =
       `<input data-search style="${INP};width:100%;margin-bottom:6px" placeholder="搜索…" value="${esc(this.search)}">` +
       `<label style="display:flex;align-items:center;gap:6px;font-weight:600;padding:2px"><input type="checkbox" data-all> <span data-all-label>(全选)</span></label>` +
-      `<div data-list style="max-height:220px;overflow:auto;border:1px solid #eceef0;border-radius:4px;padding:2px;margin:4px 0"></div>` +
+      `<div data-list style="max-height:${VALUE_LIST_HEIGHT}px;overflow:auto;overflow-anchor:none;border:1px solid #eceef0;border-radius:4px;padding:2px;margin:4px 0"><div data-value-window></div></div>` +
       `<div style="display:flex;justify-content:flex-end;gap:8px"><button data-cancel style="${BTN}">取消</button><button data-ok style="${OK}">确定</button></div>`
     const searchEl = body.querySelector('[data-search]') as HTMLInputElement
     const allEl = body.querySelector('[data-all]') as HTMLInputElement
     const allLabel = body.querySelector('[data-all-label]') as HTMLElement
     const listEl = body.querySelector('[data-list]') as HTMLElement
+    const valueWindow = listEl.querySelector('[data-value-window]') as HTMLElement
     let shown: string[] = []
+    let checkedCount = 0
+    let first = -1
+    let last = -1
+
+    const syncAll = () => { allEl.checked = shown.length > 0 && checkedCount === shown.length }
+    const option = (index: number) => valueWindow.querySelector<HTMLInputElement>(`[data-value-index="${index}"]`)
+    const renderWindow = (force = false) => {
+      const start = Math.min(shown.length, Math.max(0, Math.floor(listEl.scrollTop / VALUE_ROW_HEIGHT) - VALUE_OVERSCAN))
+      const end = Math.min(shown.length, Math.ceil((listEl.scrollTop + VALUE_LIST_HEIGHT) / VALUE_ROW_HEIGHT) + VALUE_OVERSCAN)
+      if (!force && start === first && end === last) return
+      first = start
+      last = end
+      const active = document.activeElement
+      const focused = active instanceof HTMLInputElement && valueWindow.contains(active) ? Number(active.dataset.valueIndex) : -1
+      valueWindow.style.paddingTop = `${start * VALUE_ROW_HEIGHT}px`
+      valueWindow.style.paddingBottom = `${(shown.length - end) * VALUE_ROW_HEIGHT}px`
+      valueWindow.innerHTML = shown.length
+        ? shown.slice(start, end).map((v, offset) => `<label style="display:flex;align-items:center;gap:6px;padding:3px 4px;height:${VALUE_ROW_HEIGHT}px;box-sizing:border-box;border-radius:3px;cursor:pointer;min-width:max-content;white-space:nowrap"><input type="checkbox" data-v="${esc(v)}" data-value-index="${start + offset}" ${this.checked.has(v) ? 'checked' : ''}><span>${esc(v)}</span></label>`).join('')
+        : '<div style="color:#aaa;text-align:center;padding:10px">无匹配值</div>'
+      if (focused >= start && focused < end) option(focused)?.focus({ preventScroll: true })
+    }
     const refreshList = () => {
       const q = this.search.trim().toLowerCase()
       const searching = q.length > 0
       shown = searching ? this.o.values.filter((v) => v.toLowerCase().includes(q)) : this.o.values
-      allEl.checked = shown.length > 0 && shown.every((v) => this.checked.has(v))
+      checkedCount = searching ? shown.reduce((count, v) => count + Number(this.checked.has(v)), 0) : this.checked.size
+      syncAll()
       allLabel.textContent = searching ? '(全选搜索结果)' : '(全选)'
-      listEl.innerHTML = shown.length
-        ? shown.map((v) => `<label style="display:flex;align-items:center;gap:6px;padding:3px 4px;border-radius:3px;cursor:pointer;min-width:max-content;white-space:nowrap"><input type="checkbox" data-v="${esc(v)}" ${this.checked.has(v) ? 'checked' : ''}><span>${esc(v)}</span></label>`).join('')
-        : '<div style="color:#aaa;text-align:center;padding:10px">无匹配值</div>'
-      listEl.querySelectorAll('[data-v]').forEach((cb) => cb.addEventListener('change', (e) => {
-        const v = (cb as HTMLElement).dataset.v!
-        ;(e.target as HTMLInputElement).checked ? this.checked.add(v) : this.checked.delete(v)
-        allEl.checked = shown.length > 0 && shown.every((item) => this.checked.has(item))
-      }))
+      listEl.scrollTop = 0
+      renderWindow(true)
     }
+    listEl.addEventListener('scroll', () => renderWindow(), { passive: true })
+    valueWindow.addEventListener('change', e => {
+      const input = e.target as HTMLInputElement
+      const v = shown[Number(input.dataset.valueIndex)]
+      if (v === undefined || this.checked.has(v) === input.checked) return
+      if (input.checked) this.checked.add(v)
+      else this.checked.delete(v)
+      checkedCount += input.checked ? 1 : -1
+      syncAll()
+    })
+    valueWindow.addEventListener('keydown', e => {
+      const current = Number((e.target as HTMLInputElement).dataset.valueIndex)
+      if (!Number.isInteger(current)) return
+      const next = e.key === 'ArrowDown' ? Math.min(shown.length - 1, current + 1)
+        : e.key === 'ArrowUp' ? Math.max(0, current - 1)
+          : e.key === 'Home' ? 0 : e.key === 'End' ? shown.length - 1 : -1
+      if (next < 0) return
+      e.preventDefault()
+      const top = next * VALUE_ROW_HEIGHT
+      if (top < listEl.scrollTop) listEl.scrollTop = top
+      else if (top + VALUE_ROW_HEIGHT > listEl.scrollTop + listEl.clientHeight - 4) listEl.scrollTop = top + VALUE_ROW_HEIGHT - listEl.clientHeight + 4
+      renderWindow()
+      option(next)?.focus({ preventScroll: true })
+    })
     // 搜索框必须保持同一个 DOM 节点。中文输入法 composition 期间替换节点会丢失候选态、留下裸拼音。
     searchEl.addEventListener('input', () => { this.search = searchEl.value; refreshList() })
     allEl.addEventListener('change', (e) => {
       const on = (e.target as HTMLInputElement).checked
       for (const v of shown) on ? this.checked.add(v) : this.checked.delete(v)
-      refreshList()
+      checkedCount = on ? shown.length : 0
+      syncAll()
+      renderWindow(true)
     })
     refreshList()
     body.querySelector('[data-cancel]')?.addEventListener('click', () => this.emitClose())

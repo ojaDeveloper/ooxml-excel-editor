@@ -2,6 +2,12 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 修复
+
+- 大表「按内容」筛选只渲染滚动窗口中的候选值；筛选后画布跳过连续隐藏行，避免大范围同步重绘卡顿。
+
 ## [1.17.2] - 2026-12-01
 
 ### 修复

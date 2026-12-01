@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import ExcelJS from 'exceljs'
 
 async function loadSample(page: Page) {
   await page.goto('/')
@@ -36,6 +37,45 @@ async function clickFilterButton(page: Page, headerRow: number, col: number) {
 }
 
 test.describe('筛选 e2e(自动筛选下拉 → 隐藏行)', () => {
+  test('virtual filter values remain selectable and remember choices outside the mounted window', async ({ page }) => {
+    const book = new ExcelJS.Workbook()
+    const sheet = book.addWorksheet('Filter')
+    sheet.addRow(['Key'])
+    for (let i = 0; i < 2500; i++) sheet.addRow([`key-${String(i).padStart(4, '0')}`])
+    sheet.autoFilter = 'A1:A2501'
+    await page.goto('/')
+    await page.locator('input[type=file]').first().setInputFiles({
+      name: 'filter-values.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: Buffer.from(await book.xlsx.writeBuffer()),
+    })
+    await page.waitForFunction(() => {
+      const viewer = (window as any).__excelViewer
+      return viewer?.getWorkbook()?.sheets[0]?.dimension.rows === 2501 && !!viewer.rectOf(0, 0)
+    })
+    await clickFilterButton(page, 0, 0)
+    const pop = page.locator('.ooxml-filterpop')
+    const options = pop.locator('[data-list] [data-v]')
+    await expect(options.first()).toHaveAttribute('data-v', 'key-0000')
+    expect(await options.count()).toBeLessThan(30)
+    await options.first().press('End')
+    const last = options.and(pop.locator('[data-v="key-2499"]'))
+    await expect(last).toBeFocused()
+    await last.uncheck()
+    await last.press('Home')
+    await expect(options.first()).toBeFocused()
+    await options.first().press('End')
+    await expect(last).not.toBeChecked()
+    await pop.locator('[data-search]').fill('key-2498')
+    await expect(options).toHaveCount(1)
+    await expect(options.first()).toBeChecked()
+    await pop.getByRole('button', { name: '确定' }).click()
+    await expect.poll(() => page.evaluate(() => {
+      const rows = (window as any).__excelViewer.getWorkbook().sheets[0].rows
+      return [rows.get(2498)?.hidden, rows.get(2499)?.hidden ?? false, rows.get(2500)?.hidden]
+    })).toEqual([true, false, true])
+  })
+
   test('开筛选浮层 → 取消勾选某值隐藏行 → 清除恢复', async ({ page }) => {
     await loadSample(page)
     // 表头行 A2:E7 → 0-based 行 1;'产品' 列 = 0

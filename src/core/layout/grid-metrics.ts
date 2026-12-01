@@ -68,6 +68,20 @@ export class GridMetrics {
   rowHeight(r: number): number {
     return r >= 0 && r < this.rows ? this.rowHeights[r] : this.sheet.defaultRowHeight * this.zoom
   }
+
+  /** Skip a run of zero-height rows without walking it. Virtual rows are always visible. */
+  nextVisibleRow(start: number): number {
+    if (start >= this.rows || this.rowHeights[start] > 0) return start
+    const top = this.rowTops[start]
+    let lo = start + 1
+    let hi = this.rows
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (this.rowTops[mid + 1] <= top) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
   private get dcw(): number {
     return this.sheet.defaultColWidth * this.zoom
   }

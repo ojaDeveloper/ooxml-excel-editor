@@ -2531,8 +2531,9 @@ export class ViewerController {
     if (!r || !s?.autoFilterRange) return []
     const af = s.autoFilterRange
     const set = new Set<string>()
-    for (let row = af.top + 1; row <= this.filterDataBottom(); row++) set.add(r.cellText(row, col) || BLANK)
-    return [...set].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    const bottom = this.filterDataBottom()
+    for (let row = af.top + 1; row <= bottom; row++) set.add(r.cellText(row, col) || BLANK)
+    return [...set].sort(new Intl.Collator(undefined, { numeric: true }).compare)
   }
 
   /** 取一格喂给条件引擎的三元(显示文本 + 数值 + 日期 ms)。 */
@@ -2668,7 +2669,7 @@ export class ViewerController {
       condActive: !!(f && 'cond' in f),
       x, y, initialTab,
       onSort: (dir) => this.sortColumn(col, dir),
-      onApplyValues: (checked) => this.applyFilterValues(col, checked),
+      onApplyValues: (checked) => this.applyFilterValues(col, checked, values.length),
       onApplyCondition: (cond) => this.applyFilterCondition(col, cond),
       onClear: () => { this.filterState.delete(col); this.applyFilters() },
       onClose: () => this.hooks.onFilterChange(),
@@ -2682,10 +2683,10 @@ export class ViewerController {
   }
 
   /** 「按内容」确定:勾选值落筛选态(全选=取消该列;子集=保留;空集=全隐藏)。 */
-  applyFilterValues(col: number, checked: string[]): void {
+  applyFilterValues(col: number, checked: string[], distinctCount?: number): void {
     if (!this.sheet?.autoFilterRange) return
-    const all = this.distinctColumnValues(col)
-    if (checked.length >= all.length) this.filterState.delete(col)
+    const count = distinctCount ?? this.distinctColumnValues(col).length
+    if (checked.length >= count) this.filterState.delete(col)
     else this.filterState.set(col, { values: new Set(checked) })
     this.applyFilters()
   }

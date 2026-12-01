@@ -1001,7 +1001,7 @@ export class CanvasRenderer {
       }
       const xL = pane.clipX
       const xR = pane.clipX + pane.clipW
-      for (let r = Math.max(0, gridR0); r <= gridR1; r++) {
+      for (let r = this.metrics.nextVisibleRow(Math.max(0, gridR0)); r <= gridR1; r = this.metrics.nextVisibleRow(r + 1)) {
         const y = Math.round(sy(r)) + 0.5
         // r 落在某合并区内部(m.top < r <= m.bottom)→ 该横线在此合并区的横向区间不画
         const gaps: Array<[number, number]> = []
@@ -1024,7 +1024,7 @@ export class CanvasRenderer {
     }
 
     // 3. 普通单元格
-    for (let r = pane.rowStart; r <= pane.rowEnd; r++) {
+    for (let r = this.metrics.nextVisibleRow(pane.rowStart); r <= pane.rowEnd; r = this.metrics.nextVisibleRow(r + 1)) {
       for (let c = pane.colStart; c <= pane.colEnd; c++) {
         if (this.merges.rangeOf(r, c)) continue // 合并区已在上面整体绘制
         const cell = this.sheet.cells.get(cellKey(r, c))
@@ -1687,10 +1687,9 @@ export class CanvasRenderer {
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.font = '11px Calibri, sans-serif'
-    for (let r = start; r <= end; r++) {
+    for (let r = this.metrics.nextVisibleRow(start); r <= end; r = this.metrics.nextVisibleRow(r + 1)) {
       const y = hh + this.metrics.rowTop(r) - scrollY
       const h = this.metrics.rowHeight(r)
-      if (h <= 0) continue
       ctx.fillStyle = this.theme.headerBg
       ctx.fillRect(0, y, hw, h)
       ctx.strokeStyle = this.theme.headerLine
