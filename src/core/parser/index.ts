@@ -4,7 +4,7 @@ import type { ProgressFn } from '../progress'
 import { openPackage } from './raw-xml'
 import { parseTheme } from './theme'
 import { buildSheets } from './exceljs-adapter'
-import { excelJsInput } from './exceljs-namespace'
+import { loadExcelJsWorkbook } from './exceljs-namespace'
 import { attachDrawings } from './drawing-parser'
 import { attachEmbeddedFiles } from './attachment-parser'
 import { attachCellImages } from './cell-image-parser'
@@ -32,7 +32,7 @@ export async function parseWorkbook(
   onProgress?.({ stage: 'parse' })
   const ExcelJS = (await import('exceljs')).default
   const wb = new ExcelJS.Workbook()
-  await wb.xlsx.load(excelJsInput(pkg, buf))
+  await loadExcelJsWorkbook(wb, pkg, buf)
 
   // 3. 构建中间模型(我们自己的遍历,可报真实进度)
   const sheets = buildSheets(wb, themeColors, onProgress)

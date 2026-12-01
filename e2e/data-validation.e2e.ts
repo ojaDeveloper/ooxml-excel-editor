@@ -12,7 +12,7 @@ test.beforeAll(async () => {
   const ws = wb.addWorksheet('S')
   ws.getCell('A1').value = '产品'
   ws.getCell('C6').value = '苹果'
-  ws.getCell('C6').dataValidation = { type: 'list', allowBlank: true, formulae: ['"苹果,香蕉,橙子"'] }
+  ;(ws as any).dataValidations.add('C6:C1048576', { type: 'list', allowBlank: true, formulae: ['"苹果,香蕉,橙子"'] })
   // E2:整数 1-100 校验(stop)→ 编辑拦截非法输入
   ws.getCell('E6').value = 50
   ws.getCell('E6').dataValidation = {
@@ -34,6 +34,8 @@ function run(label: string, url: string, canvasSel: string, renderAreaSel: strin
     await page.locator('input[type="file"]').first().setInputFiles(FIXTURE)
     await expect(page.locator(canvasSel)).toBeVisible({ timeout: 20_000 })
     await page.waitForFunction((h) => { const v = (window as any)[h]; const s = v?.getWorkbook()?.sheets?.[v.getActiveSheet()]; return !!s?.dataValidationLists?.length }, handle, { timeout: 20_000 })
+    const ranges = await page.evaluate(h => (window as any)[h].getWorkbook().sheets[0].dataValidations, handle)
+    expect(ranges).toEqual([{ top: 5, left: 2, bottom: 1_048_575, right: 2 }])
     await page.locator('.edit-toggle').click() // 进编辑模式(Vue=button / React=label+checkbox 都带 .edit-toggle)
 
     // 选中 C6(行5列2)→ 下拉箭头画在该格右上

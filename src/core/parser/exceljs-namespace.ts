@@ -1,5 +1,7 @@
+import type ExcelJS from 'exceljs'
 import { strFromU8, strToU8, zipSync } from 'fflate'
 import type { RawPackage } from './raw-xml'
+import { DATA_VALIDATION_READ_OPTIONS, loadCompactDataValidations } from './data-validation-parser'
 
 const MAIN_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 const EXCELJS_PART = /^xl\/(?:workbook|styles|sharedStrings|worksheets\/[^/]+)\.xml$/
@@ -33,4 +35,9 @@ export function excelJsInput(pkg: RawPackage, original: ArrayBuffer): ArrayBuffe
     changed[path] = strToU8(normalized)
   }
   return Object.keys(changed).length ? zipSync({ ...pkg.files, ...changed }, { level: 0 }).buffer as ArrayBuffer : original
+}
+
+export async function loadExcelJsWorkbook(wb: ExcelJS.Workbook, pkg: RawPackage, original: ArrayBuffer): Promise<void> {
+  await wb.xlsx.load(excelJsInput(pkg, original), DATA_VALIDATION_READ_OPTIONS)
+  loadCompactDataValidations(pkg, wb)
 }

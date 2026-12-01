@@ -2,6 +2,12 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 修复
+
+- 数据验证按 OOXML 原始区间读取，不再逐格展开整列规则；浏览器预览、Node 解析和高保真导出复用同一读取路径。
+
 ## [1.17.1] - 2026-12-01
 
 ### 修复

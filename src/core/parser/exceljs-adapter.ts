@@ -310,10 +310,12 @@ function parseDataValidations(ws: ExcelJS.Worksheet): {
   const lists: { range: MergeRange; options: string[] }[] = []
   const rules: DataValidationRule[] = []
   if (!model) return { ranges, lists, rules }
-  for (const [addr, raw] of Object.entries(model)) {
+  const optionCache = new Map<string, string[]>()
+  // ExcelJS's old per-cell model kept the last rule for an overlapping cell.
+  for (const [addr, raw] of Object.entries(model).reverse()) {
     const type = (raw as any)?.type
     if (!DV_TYPES.has(type)) continue
-    const options = type === 'list' ? listOptionsOf((raw as any).formulae, ws) : []
+    const options = type === 'list' ? listOptionsOf((raw as any).formulae, ws, optionCache) : []
     const formulae = ((raw as any).formulae ?? []).map(normalizeDvOperand)
     for (const part of addr.split(/\s+/)) {
       const rg = parseA1Range(part)
@@ -350,24 +352,44 @@ function normalizeDvOperand(f: any): string | number {
 }
 
 /** 列表型数据验证的可选值:① 内联 `"a,b,c"` 直接拆;② 同表区域引用 `$A$1:$A$5` → 读那几格的文本。 */
-function listOptionsOf(formulae: any, ws: ExcelJS.Worksheet): string[] {
+function listOptionsOf(formulae: any, ws: ExcelJS.Worksheet, cache: Map<string, string[]>): string[] {
   const f = Array.isArray(formulae) ? formulae[0] : formulae
   if (typeof f !== 'string' || !f) return []
+  const cached = cache.get(f)
+  if (cached) return cached
   const inline = f.match(/^\s*"(.*)"\s*$/s)
-  if (inline) return inline[1].split(',').map((s) => s.trim()).filter((s) => s !== '')
+  if (inline) {
+    const options = inline[1].split(',').map((s) => s.trim()).filter((s) => s !== '')
+    cache.set(f, options)
+    return options
+  }
   // 区域引用(去掉前导 = 和工作表名;仅同表简单解析)
   const ref = f.replace(/^=/, '').replace(/^[^!]+!/, '')
   const rg = parseA1Range(ref)
   if (!rg) return []
   const out: string[] = []
-  for (let r = rg.top; r <= rg.bottom; r++)
-    for (let c = rg.left; c <= rg.right; c++) {
-      const v = ws.getCell(r + 1, c + 1).value
-      if (v == null) continue
-      const t = typeof v === 'object' ? (v as any).text ?? (v as any).result ?? '' : v
-      const s = String(t).trim()
-      if (s !== '') out.push(s)
+  const append = (v: ExcelJS.CellValue) => {
+    if (v == null) return
+    const t = typeof v === 'object' ? (v as any).text ?? (v as any).result ?? '' : v
+    const s = String(t).trim()
+    if (s !== '') out.push(s)
+  }
+  if ((rg.bottom - rg.top + 1) * (rg.right - rg.left + 1) <= 1024) {
+    for (let r = rg.top; r <= rg.bottom; r++) {
+      const row = ws.findRow(r + 1)
+      if (!row) continue
+      for (let c = rg.left; c <= rg.right; c++) append(row.findCell(c + 1)?.value)
     }
+  } else {
+    // A list source can itself be a whole column. Do not materialize its empty cells.
+    ws.eachRow((row, r) => {
+      if (r - 1 < rg.top || r - 1 > rg.bottom) return
+      row.eachCell((cell, c) => {
+        if (c - 1 >= rg.left && c - 1 <= rg.right) append(cell.value)
+      })
+    })
+  }
+  cache.set(f, out)
   return out
 }
 

@@ -17,6 +17,8 @@ import { injectWorkbookProtectionIntoZip } from './ws-protection'
 import { injectPivotTablesIntoZip, restoreOriginalPivotPartsIntoZip } from './pivot-tables'
 import type { ExportProgressFn } from '../progress'
 import { checkAborted } from './abort'
+import { loadExcelJsWorkbook } from '../parser/exceljs-namespace'
+import { openPackage } from '../parser/raw-xml'
 
 export interface XlsxExportOptions {
   /**
@@ -482,7 +484,9 @@ function writeDataValidationsTo(ws: any, sheet: SheetModel): void {
   for (const rule of rules) {
     const dv: Record<string, unknown> = { type: rule.type, allowBlank: !!rule.allowBlank }
     if (rule.operator) dv.operator = rule.operator
-    dv.formulae = rule.type === 'list' ? [`"${(rule.options ?? []).join(',')}"`] : (rule.formulae ?? []).map((f) => String(f))
+    dv.formulae = rule.type === 'list' && !rule.formulae?.length
+      ? [`"${(rule.options ?? []).join(',')}"`]
+      : (rule.formulae ?? []).map((f) => String(f))
     if (rule.showErrorMessage) { dv.showErrorMessage = true; if (rule.errorStyle) dv.errorStyle = rule.errorStyle; if (rule.errorTitle) dv.errorTitle = rule.errorTitle; if (rule.error) dv.error = rule.error }
     if (rule.showInputMessage) { dv.showInputMessage = true; if (rule.promptTitle) dv.promptTitle = rule.promptTitle; if (rule.prompt) dv.prompt = rule.prompt }
     try { ws.dataValidations.add(rangeRef(rule.range), dv) } catch { /* ExcelJS 版本差异,跳过 */ }
@@ -504,7 +508,7 @@ export async function workbookToXlsxBytes(workbook: WorkbookModel, opts: XlsxExp
   if (opts.fidelity === 'overlay' && opts.sourceBuffer) {
     checkAborted(opts.signal)
     const wb = new ExcelJS.Workbook()
-    await wb.xlsx.load(opts.sourceBuffer as any)
+    await loadExcelJsWorkbook(wb, openPackage(opts.sourceBuffer), opts.sourceBuffer)
     for (let i = 0; i < workbook.sheets.length; i++) {
       checkAborted(opts.signal)
       const sheet = workbook.sheets[i]
