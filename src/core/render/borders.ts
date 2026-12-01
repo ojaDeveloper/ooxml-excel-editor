@@ -60,6 +60,7 @@ export function drawEdge(
   y1: number,
   x2: number,
   y2: number,
+  keepInside = false,
 ): void {
   if (!edge || edge.style === 'none') return
   const spec = borderSpec(edge.style)
@@ -69,19 +70,26 @@ export function drawEdge(
   ctx.setLineDash(spec.dash)
   const horizontal = y1 === y2
   // 对齐到像素中线，避免模糊
-  const align = (v: number) => Math.round(v) + (spec.width % 2 === 1 ? 0.5 : 0)
+  const phase = spec.width % 2 === 1 ? 0.5 : 0
+  const align = (v: number) => Math.round(v) + phase
+  const crossAxis = horizontal ? y1 : x1
+  // On an export's trailing edge, keep the entire stroke (both lines for double) inside the clip.
+  const inset = spec.width / 2 + (spec.double ? 1 : 0)
+  const position = keepInside
+    ? Math.min(align(crossAxis), Math.floor(crossAxis - inset - phase) + phase)
+    : align(crossAxis)
   if (spec.double) {
     const off = 1
     if (horizontal) {
-      line(ctx, x1, align(y1 - off), x2, align(y1 - off))
-      line(ctx, x1, align(y1 + off), x2, align(y1 + off))
+      line(ctx, x1, position - off, x2, position - off)
+      line(ctx, x1, position + off, x2, position + off)
     } else {
-      line(ctx, align(x1 - off), y1, align(x1 - off), y2)
-      line(ctx, align(x1 + off), y1, align(x1 + off), y2)
+      line(ctx, position - off, y1, position - off, y2)
+      line(ctx, position + off, y1, position + off, y2)
     }
   } else {
-    if (horizontal) line(ctx, x1, align(y1), x2, align(y2))
-    else line(ctx, align(x1), y1, align(x2), y2)
+    if (horizontal) line(ctx, x1, position, x2, position)
+    else line(ctx, position, y1, position, y2)
   }
   ctx.restore()
 }

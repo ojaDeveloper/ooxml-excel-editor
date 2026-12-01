@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { heavierEdge } from '../borders'
+import { describe, it, expect, vi } from 'vitest'
+import { drawEdge, heavierEdge } from '../borders'
 import type { BorderEdge } from '../../model/types'
 
 const e = (style: BorderEdge['style'], color = '#000000'): BorderEdge => ({ style, color })
@@ -30,5 +30,26 @@ describe('heavierEdge(共享边取较重)', () => {
   it('none 视同无', () => {
     expect(heavierEdge(e('none'), e('thin'))).toEqual(e('thin'))
     expect(heavierEdge(e('thin'), e('none'))).toEqual(e('thin'))
+  })
+})
+
+describe('drawEdge at the export boundary', () => {
+  const context = () => ({
+    save: vi.fn(), restore: vi.fn(), setLineDash: vi.fn(), beginPath: vi.fn(),
+    moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(),
+  })
+
+  it('only shifts the edge when requested', () => {
+    const ctx = context()
+    drawEdge(ctx as unknown as CanvasRenderingContext2D, e('thin'), 0, 10, 20, 10)
+    drawEdge(ctx as unknown as CanvasRenderingContext2D, e('thin'), 0, 10, 20, 10, true)
+    expect(ctx.moveTo.mock.calls).toEqual([[0, 10.5], [0, 9.5]])
+  })
+
+  it('keeps both lines of a double border inside a fractional right edge', () => {
+    const ctx = context()
+    drawEdge(ctx as unknown as CanvasRenderingContext2D, e('double'), 10.8, 0, 10.8, 20, true)
+    expect(ctx.moveTo.mock.calls).toEqual([[7.5, 0], [9.5, 0]])
+    expect(ctx.lineTo.mock.calls).toEqual([[7.5, 20], [9.5, 20]])
   })
 })

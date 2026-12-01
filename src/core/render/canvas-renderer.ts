@@ -557,7 +557,7 @@ export class CanvasRenderer {
    */
   private paint(
     view: ViewState,
-    flags: { headers: boolean; pageBreaks: boolean; selection: boolean },
+    flags: { headers: boolean; pageBreaks: boolean; selection: boolean; preserveExportBorders?: boolean },
     background = '#FFFFFF',
   ): void {
     const { width, height, zoom } = view
@@ -577,8 +577,9 @@ export class CanvasRenderer {
 
     const layout = computeViewport(this.metrics, this.freeze, view.scrollX, view.scrollY, width, height)
 
+    const exportEnd = flags.preserveExportBorders ? { right: width, bottom: height } : undefined
     for (const pane of layout.panes) {
-      this.drawPane(pane, zoom)
+      this.drawPane(pane, zoom, exportEnd)
     }
 
     this.drawWatermark(view) // 文字水印(网格上,半透明旋转平铺)
@@ -805,7 +806,7 @@ export class CanvasRenderer {
     try {
       this.paint(
         { scrollX: gridOriginX, scrollY: gridOriginY, width: cssW, height: cssH, zoom: 1 },
-        { headers: includeHeaders, pageBreaks: false, selection: false },
+        { headers: includeHeaders, pageBreaks: false, selection: false, preserveExportBorders: true },
         background,
       )
     } finally {
@@ -959,7 +960,7 @@ export class CanvasRenderer {
   }
 
   // ---------------- pane 绘制 ----------------
-  private drawPane(pane: Pane, zoom: number): void {
+  private drawPane(pane: Pane, zoom: number, exportEnd?: { right: number; bottom: number }): void {
     const ctx = this.ctx
     if (pane.clipW <= 0 || pane.clipH <= 0) return
     ctx.save()
@@ -1018,7 +1019,7 @@ export class CanvasRenderer {
       const w = this.metrics.colLeft(m.right + 1) - this.metrics.colLeft(m.left)
       const h = this.metrics.rowTop(m.bottom + 1) - this.metrics.rowTop(m.top)
       const cell = this.sheet.cells.get(cellKey(m.top, m.left))
-      this.paintCellBox(cell, m.top, m.left, x, y, w, h, zoom, true)
+      this.paintCellBox(cell, m.top, m.left, x, y, w, h, zoom, exportEnd, true)
       coveredAnchorsDrawn.add(cellKey(m.top, m.left))
     }
 
@@ -1031,7 +1032,7 @@ export class CanvasRenderer {
         const y = sy(r)
         const w = this.metrics.colWidth(c)
         const h = this.metrics.rowHeight(r)
-        this.paintCellBox(cell, r, c, x, y, w, h, zoom)
+        this.paintCellBox(cell, r, c, x, y, w, h, zoom, exportEnd)
       }
     }
 
@@ -1056,6 +1057,7 @@ export class CanvasRenderer {
     w: number,
     h: number,
     zoom: number,
+    exportEnd: { right: number; bottom: number } | undefined,
     isMerge = false,
   ): void {
     const ctx = this.ctx
@@ -1091,19 +1093,17 @@ export class CanvasRenderer {
     // 边框
     if (style) {
       const b = style.borders
-      if (isMerge) {
-        // 合并区:画自身四周(相邻优先级对多列/多行边界复杂,合并区一般自带边框,直接画)
-        drawEdge(ctx, b.top, x, y, x + w, y)
-        drawEdge(ctx, b.bottom, x, y + h, x + w, y + h)
-        drawEdge(ctx, b.left, x, y, x, y + h)
-        drawEdge(ctx, b.right, x + w, y, x + w, y + h)
-      } else {
-        // 普通格:共享边与相邻格取较重的一条,绘制顺序无关、与 Excel/WPS 一致
-        drawEdge(ctx, heavierEdge(b.top, this.borderEdgeOf(row - 1, col, 'bottom')), x, y, x + w, y)
-        drawEdge(ctx, heavierEdge(b.bottom, this.borderEdgeOf(row + 1, col, 'top')), x, y + h, x + w, y + h)
-        drawEdge(ctx, heavierEdge(b.left, this.borderEdgeOf(row, col - 1, 'right')), x, y, x, y + h)
-        drawEdge(ctx, heavierEdge(b.right, this.borderEdgeOf(row, col + 1, 'left')), x + w, y, x + w, y + h)
-      }
+      // 合并区只画自身四边;普通格的共享边仍取两侧较重的样式。
+      const top = isMerge ? b.top : heavierEdge(b.top, this.borderEdgeOf(row - 1, col, 'bottom'))
+      const bottom = isMerge ? b.bottom : heavierEdge(b.bottom, this.borderEdgeOf(row + 1, col, 'top'))
+      const left = isMerge ? b.left : heavierEdge(b.left, this.borderEdgeOf(row, col - 1, 'right'))
+      const right = isMerge ? b.right : heavierEdge(b.right, this.borderEdgeOf(row, col + 1, 'left'))
+      const atRight = !!exportEnd && Math.abs(x + w - exportEnd.right) < 1e-6
+      const atBottom = !!exportEnd && Math.abs(y + h - exportEnd.bottom) < 1e-6
+      drawEdge(ctx, top, x, y, x + w, y)
+      drawEdge(ctx, bottom, x, y + h, x + w, y + h, atBottom)
+      drawEdge(ctx, left, x, y, x, y + h)
+      drawEdge(ctx, right, x + w, y, x + w, y + h, atRight)
       // 对角线(↘ 左上→右下 / ↗ 左下→右上),合并区跨整块
       if (b.diagonal && (b.diagonalDown || b.diagonalUp)) {
         if (b.diagonalDown) drawDiagonalEdge(ctx, b.diagonal, x, y, x + w, y + h)
