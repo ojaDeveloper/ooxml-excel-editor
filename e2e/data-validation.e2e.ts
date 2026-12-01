@@ -84,6 +84,35 @@ function run(label: string, url: string, canvasSel: string, renderAreaSel: strin
     await expect(editor).toBeHidden()
     expect(await call(page, handle, 'getCellValue', 5, 4)).toBe(80)
   })
+
+  test(`${label}: invalid clipboard batch does not change any destination cell`, async ({ page }, testInfo) => {
+    await page.goto(url)
+    await page.locator('input[type="file"]').first().setInputFiles(FIXTURE)
+    await expect(page.locator(canvasSel)).toBeVisible()
+    await page.waitForFunction(h => !!(window as any)[h]?.getWorkbook()?.sheets[0]?.dataValidationRules?.length, handle)
+    await page.locator('.edit-toggle').click()
+    await call(page, handle, 'setSelection', { top: 5, left: 3, bottom: 5, right: 3 })
+
+    const paste = (number: number, html: boolean) => page.locator('.scroller, .rxl-scroller, .ov-scroller').evaluate((scroller, [value, rich]) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', `Changed\t${rich ? 80 : value}`)
+      if (rich) clipboardData.setData('text/html', `<table><tr><td>Changed</td><td>${value}</td></tr></table>`)
+      scroller.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+    }, [number, html] as const)
+
+    for (const html of [false, true]) {
+      await paste(999, html)
+      await page.screenshot({ path: testInfo.outputPath(html ? 'rich-paste.png' : 'text-paste.png') })
+      expect(await call(page, handle, 'getCellValue', 5, 3)).toBeNull()
+      expect(await call(page, handle, 'getCellValue', 5, 4)).toBe(50)
+      const prompt = page.locator('.ooxml-validation-mask')
+      await expect(prompt).toBeVisible()
+      await prompt.locator('[data-ok]').click()
+    }
+    await paste(80, false)
+    expect(await call(page, handle, 'getCellValue', 5, 3)).toBe('Changed')
+    expect(await call(page, handle, 'getCellValue', 5, 4)).toBe(80)
+  })
 }
 
 test.describe('数据验证列表下拉 e2e', () => {

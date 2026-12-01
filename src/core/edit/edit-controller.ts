@@ -17,6 +17,7 @@ import type { ParsedClipboard } from './clipboard-html'
 import { reviveClipRaw, b64ToBytes, type ClipSnapshot } from './clipboard-snapshot'
 import { applyCommand, affectedOf, isDimCommand, isImageCommand, isStructCommand, type CellPos, type DimAxis, type EditCommand } from './commands'
 import type { PermissionDeniedPayload } from '../plugin'
+import { findValidationRuleAt, validateCellValue, type ValidationViolation } from './data-validation'
 
 /** 区域是否全可编辑(per-cell 检查;走 host.isEditable 闸门). 任一只读 → 返 false. */
 function _rangeAllEditableViaHost(host: EditControllerHost, range: MergeRange): boolean {
@@ -110,6 +111,7 @@ export interface EditControllerHost {
   rebuildOverlays(): void
   /** 发编辑事件(壳转 emit + 插件派发) */
   emit(event: EditEventName, payload: unknown): void
+  onValidationViolation?(violation: ValidationViolation): void
 }
 
 /** 取某列/行当前 px 尺寸(无 Map 项 → 回落默认宽高) */
@@ -276,6 +278,7 @@ export class EditController {
   /** 编辑单格;只读则不动,返回是否生效 */
   editCell(row: number, col: number, value: CellValue): boolean {
     if (!this.host.isEditable(row, col)) return false
+    if (!this.validateWrites([{ row, col, value }])) return false
     this.ensureBaseline()
     const inv = this.exec({ kind: 'set-value', row, col, value }, 'api')
     if (inv) {
@@ -287,7 +290,7 @@ export class EditController {
   /** 区域批量设值(2D,左上对齐 range.top/left);跳过只读格,返回是否有改动 */
   editRange(range: MergeRange, values: CellValue[][]): boolean {
     const cells = this.collectEditable(range, values)
-    if (!cells.length) return false
+    if (!cells.length || !this.validateWrites(cells)) return false
     this.ensureBaseline()
     const inv = this.exec({ kind: 'set-cells', cells }, 'api')
     if (inv) {
@@ -313,7 +316,7 @@ export class EditController {
   setCellsBatch(cells: { row: number; col: number; value: CellValue }[]): boolean {
     if (!this.host.isEditingEnabled()) return false
     const editable = cells.filter((c) => this.host.isEditable(c.row, c.col))
-    if (!editable.length) return false
+    if (!editable.length || !this.validateWrites(editable)) return false
     this.ensureBaseline()
     const inv = this.exec({ kind: 'set-cells', cells: editable }, 'api')
     if (inv) {
@@ -321,6 +324,25 @@ export class EditController {
       this.markDirty()
     }
     return !!inv
+  }
+
+  private validateWrites(writes: Iterable<{ row: number; col: number; value: CellValue }>): boolean {
+    const sheet = this.host.getSheet()
+    if (!sheet?.dataValidationRules?.length) return true
+    let warning: ValidationViolation | undefined
+    for (const { row, col, value } of writes) {
+      if (typeof value === 'string' && value.startsWith('=')) continue
+      const rule = findValidationRuleAt(sheet, row, col)
+      const violation = rule && validateCellValue(rule, value)
+      if (!violation) continue
+      if (violation.errorStyle === 'stop') {
+        this.host.onValidationViolation?.(violation)
+        return false
+      }
+      warning ??= violation
+    }
+    if (warning) this.host.onValidationViolation?.(warning)
+    return true
   }
 
   /** 替换整张表的条件格式规则集(1.9.0,整体单次撤销)。规则对象不可变 → 直接换数组。 */
@@ -366,6 +388,10 @@ export class EditController {
     if (!sheet || !wb) return false
     const { values, styles, merges, images } = parsed
     if (!values.length && !styles.length && !merges.length && !images.length) return false
+    if (sheet.dataValidationRules?.length) {
+      const cells = this.collectEditable({ top: start.row, left: start.col }, values)
+      if (!this.validateWrites(cells)) return false
+    }
     const b = behaviorOverride ? resolvePasteBehavior({ ...this.pasteBehavior, ...behaviorOverride }) : this.pasteBehavior
     this.ensureBaseline()
     const d = this.host.getDate1904()
@@ -489,6 +515,15 @@ export class EditController {
     const wb = this.host.getWorkbook()
     if (!sheet || !wb) return false
     if (!snap.cells.length && !snap.merges.length && !snap.images.length && !snap.rowHeights.length && !snap.colWidths.length) return false
+    if (sheet.dataValidationRules?.length) {
+      const cells = snap.cells.flatMap(cell => {
+        const row = start.row + cell.r, col = start.col + cell.c
+        return cell.type !== 'formula' && this.host.isEditable(row, col)
+          ? [{ row, col, value: reviveClipRaw(cell.raw) }]
+          : []
+      })
+      if (!this.validateWrites(cells)) return false
+    }
     const b = behaviorOverride ? resolvePasteBehavior({ ...this.pasteBehavior, ...behaviorOverride }) : this.pasteBehavior
     this.ensureBaseline()
     const d = this.host.getDate1904()
@@ -1216,7 +1251,7 @@ export class EditController {
   }
 
   // ---- 内部 ----
-  private collectEditable(range: MergeRange, values: CellValue[][]): { row: number; col: number; value: CellValue }[] {
+  private collectEditable(range: Pick<MergeRange, 'top' | 'left'>, values: CellValue[][]): { row: number; col: number; value: CellValue }[] {
     const out: { row: number; col: number; value: CellValue }[] = []
     for (let r = 0; r < values.length; r++) {
       for (let c = 0; c < values[r].length; c++) {

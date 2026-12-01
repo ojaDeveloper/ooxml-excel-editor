@@ -427,6 +427,8 @@ viewer.value.getRangeData(viewer.value.getSelection())  // 取"我选中的"区�
 
 **长文本编辑(WPS 风格, 1.2.1)**:默认编辑器是 `<textarea>`, 输入长文本自动**换行 + 向下浮起撑高**, 编辑期显示完整内容;提交后单元格行高保持原样(跟 WPS 一致, 不持久化撑高;如需永久保持多行, 单元格设 `wrapText=true`)。自定义编辑器可通过 `CellEditorReturn.getDesiredHeight(width)` 复用此撑高机制 + `ctx.reposition()` 主动触发重撑。
 
+**粘贴和批量写入的数据验证**：目标可编辑格中任一值触发停止型规则时，整次写入不生效（富粘贴也不会部分改动样式、合并或图片）。警告和信息型规则只提示，仍允许写入。原有跳过只读格的行为不变。
+
 ### 命令式编辑 API(模板 ref / 插件 `viewer`)
 
 | 类别 | 方法 |

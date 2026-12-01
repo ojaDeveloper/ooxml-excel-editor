@@ -41,7 +41,7 @@ import { PivotDialogHost, PivotFieldPanelHost, type PivotFieldOption, type Pivot
 import { PasteConfigDialogHost } from './paste-config-host'
 import { ReadOnlyPromptHost } from './readonly-prompt-host'
 import { ValidationPromptHost } from './validation-prompt-host'
-import { findValidationRuleAt, validateCellValue } from '../edit/data-validation'
+import { findValidationRuleAt } from '../edit/data-validation'
 import { ConditionalFormatDialogHost } from './conditional-format-dialog-host'
 import { NumberFormatDialogHost } from './number-format-dialog-host'
 import { CommentDialogHost } from './comment-dialog-host'
@@ -437,6 +437,7 @@ export class ViewerController {
       getWorkbook: () => this.workbook,
       getDate1904: () => this.workbook?.date1904 ?? false,
       isEditable: (row, col) => this.isCellEditable(row, col),
+      onValidationViolation: (v) => this.validationPrompt.showError(v.errorStyle, v.message, v.title),
       isEditingEnabled: () => !!this.editCfg.editable,
       getActiveSheetIndex: () => this.activeIndex,
       isRecalcEnabled: () => !!this.editCfg.editable && !!this.editCfg.recalc,
@@ -904,10 +905,7 @@ export class ViewerController {
     // 若正有内嵌编辑器开着,先取消(避免双重提交打架)
     if (this.editorHost.isActive()) this.cancelEdit()
     // 仅当值真变化才入命令栈(避免把格式化显示文本当字符串回写、避免空提交污染 undo 栈)
-    if (value !== this.getCellEditString(a.row, a.col)) {
-      if (!this.passValidation(a.row, a.col, value)) return false // 数据验证拦截(stop)→ 不写入
-      this.edit.editCell(a.row, a.col, value)
-    }
+    if (value !== this.getCellEditString(a.row, a.col) && !this.edit.editCell(a.row, a.col, value)) return false
     if (move === 'down' && this.renderer) {
       const nr = Math.min(a.row + 1, this.renderer.metrics.rows - 1)
       this.selectCell(nr, a.col) // selectCell 内含滚动到视图
@@ -2120,9 +2118,9 @@ export class ViewerController {
     }
     // 落点/区域是否只读不在此预判 —— 交给 pasteRich/pasteSnapshot 的中央逐格 isEditable 闸门:可编辑的格照常粘,
     // 只读格自动跳过并收集 → 经 emitEditEvent 统一提醒。避免在输入层重写一遍只读检查(换输入方式不必重写)。
-    if (html && this.pasteRichHtml(html)) { e.preventDefault(); return }
+    if (html && this.pasteHtmlResult(html) !== null) { e.preventDefault(); return }
     if (file) { void this.pasteImageBlob(file); e.preventDefault(); return }
-    if (text && this.pasteText(text)) e.preventDefault()
+    if (text) { this.pasteText(text); e.preventDefault() }
   }
 
   /**
@@ -2145,7 +2143,8 @@ export class ViewerController {
         for (const it of items) {
           if (it.types.includes('text/html')) {
             const html = await (await it.getType('text/html')).text()
-            if (this.pasteRichHtml(html, undefined, behaviorOverride)) return true
+            const applied = this.pasteHtmlResult(html, undefined, behaviorOverride)
+            if (applied !== null) return applied
           }
         }
         for (const it of items) {
@@ -2169,6 +2168,11 @@ export class ViewerController {
    * **整体单次撤销**。无 `<table>` 返 false(调用方回退 TSV)。at 缺省用活动格。
    */
   pasteRichHtml(html: string, at?: { row: number; col: number }, behaviorOverride?: Partial<PasteBehavior> | null): boolean {
+    return this.pasteHtmlResult(html, at, behaviorOverride) === true
+  }
+
+  /** null = unrecognized HTML; false = recognized, but not applied. Never retry rejected content as plain text. */
+  private pasteHtmlResult(html: string, at?: { row: number; col: number }, behaviorOverride?: Partial<PasteBehavior> | null): boolean | null {
     if (!this.editCfg.editable || !this.sheet) return false
     const sel = this.getSelection()
     const start = at ?? this.selActive ?? (sel ? { row: sel.top, col: sel.left } : null)
@@ -2177,7 +2181,7 @@ export class ViewerController {
     const snap = parseSnapshotHtml(html)
     if (snap) return this.edit.pasteSnapshot(start, snap, behaviorOverride)
     const parsed = parseClipboardHtml(html)
-    if (!parsed) return false
+    if (!parsed) return null
     return this.edit.pasteRich(start, parsed, behaviorOverride)
   }
 
@@ -2487,7 +2491,7 @@ export class ViewerController {
     if (!this.isCellEditable(hit.row, hit.col)) { this.findNext(); return false }
     const next = this.replaceInString(this.getCellEditString(hit.row, hit.col))
     if (next == null) { this.findNext(); return false }
-    this.editCell(hit.row, hit.col, next)
+    if (!this.editCell(hit.row, hit.col, next)) return false
     this.recomputeFind() // 该格替换后可能不再命中 → 重算
     return true
   }
@@ -2504,8 +2508,7 @@ export class ViewerController {
       const next = this.replaceInString(this.getCellEditString(h.row, h.col))
       if (next != null) cells.push({ row: h.row, col: h.col, value: next })
     }
-    if (!cells.length) return 0
-    this.edit.setCellsBatch(cells)
+    if (!cells.length || !this.edit.setCellsBatch(cells)) return 0
     this.recomputeFind()
     return cells.length
   }
@@ -2604,21 +2607,6 @@ export class ViewerController {
     if (!list || !list.options.length) return
     const items: MenuItem[] = list.options.map((o) => ({ label: o, action: () => this.editCell(cell.row, cell.col, o) }))
     this.menuHost.show(e.clientX, e.clientY, items)
-  }
-
-  /**
-   * 数据验证拦截:提交某值前校验。返回 true=放行(可写入),false=拦截(stop,不写入)。
-   * stop → 弹模态拒绝;warning/information → 弹 toast 但放行;公式串(=开头)不拦(结果未知,交引擎)。
-   */
-  private passValidation(row: number, col: number, value: CellValue): boolean {
-    if (!this.sheet) return true
-    if (typeof value === 'string' && value[0] === '=') return true // 公式不拦
-    const rule = findValidationRuleAt(this.sheet, row, col)
-    if (!rule) return true
-    const v = validateCellValue(rule, value)
-    if (!v) return true
-    this.validationPrompt.showError(v.errorStyle, v.message, v.title)
-    return v.errorStyle !== 'stop'
   }
 
   /** 选中带"输入提示"的数据验证格时,在格旁弹黄色气泡;否则隐藏。render() 末尾调用(随滚动跟手)。 */
@@ -4678,11 +4666,9 @@ export class ViewerController {
     const wrapped = value !== null && typeof value === 'object' && !(value instanceof Date) && 'value' in value
     const val: CellValue = wrapped ? (value as { value: CellValue }).value : (value as CellValue)
     const style = wrapped ? (value as { style?: CellStyleOverride }).style : undefined
-    // 数据验证拦截(stop)→ 不提交,保留编辑器让用户改正(返 false 让编辑器解除提交锁)
-    if (!this.passValidation(editing.row, editing.col, val)) return false
     // 空提交保护(对齐公式栏 commitActiveCellValue):裸值且与原可编辑串相同 → 不入命令栈,免污染 undo。
     const noop = !style && typeof val === 'string' && val === this.getCellEditString(editing.row, editing.col)
-    if (!noop) this.edit.editCell(editing.row, editing.col, val)
+    if (!noop && !this.edit.editCell(editing.row, editing.col, val)) return false
     // E5:编辑器可返 { value, style } → 顺带套自定义编辑样式(要求 2 端到端)
     if (style) this.edit.setStyle({ top: editing.row, left: editing.col, bottom: editing.row, right: editing.col }, style)
     this.hooks.onEditEvent('edit-commit', { cell: editing, value: val })
