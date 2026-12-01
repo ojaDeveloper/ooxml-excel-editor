@@ -544,6 +544,7 @@ const myEditor: EditorResolver = (cell, pos) => {
 现代浏览器(Chrome/Edge 80+、Safari 15+、Firefox 114+,需支持 Canvas / ResizeObserver)。
 
 > **解析线程**：发布的组件和 Demo 对至少 256 KiB 的文件尝试懒加载 **Web Worker**；小文件或不支持 Worker 的环境走同一主线程解析器。宿主 CSP 禁止 Blob Worker 时自动回退；`/core` 的 `parseWorkbook` 始终在调用它的线程执行，调用方也可自行放进 Worker。
+> **文件限额**：为避免异常工作簿耗尽资源，压缩文件和单个内部部件分别限制为 256 MiB，全部解压部件合计 512 MiB，最多 20,000 个部件。超限时会拒绝解析，建议拆分工作簿或减少内嵌资源。
 
 ## 范围边界
 

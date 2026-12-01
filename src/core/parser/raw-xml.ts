@@ -13,6 +13,20 @@ export interface RawPackage {
   list(prefix: string): string[]
 }
 
+interface PackageLimits {
+  maxArchiveBytes: number
+  maxEntryBytes: number
+  maxTotalBytes: number
+  maxEntries: number
+}
+
+const defaultLimits: PackageLimits = {
+  maxArchiveBytes: 256 * 1024 * 1024,
+  maxEntryBytes: 256 * 1024 * 1024,
+  maxTotalBytes: 512 * 1024 * 1024,
+  maxEntries: 20_000,
+}
+
 const parser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
@@ -31,8 +45,21 @@ const parser = new XMLParser({
   },
 })
 
-export function openPackage(buffer: ArrayBuffer): RawPackage {
-  const files = unzipSync(new Uint8Array(buffer))
+export function openPackage(buffer: ArrayBuffer, overrides?: Partial<PackageLimits>): RawPackage {
+  const limits = overrides ? { ...defaultLimits, ...overrides } : defaultLimits
+  const tooLarge = (limit: string) => new Error(`工作簿超过安全解析限额 (${limit})。`)
+  if (buffer.byteLength > limits.maxArchiveBytes) throw tooLarge('compressed')
+  let count = 0
+  let total = 0
+  const files = unzipSync(new Uint8Array(buffer), {
+    filter(entry) {
+      if (++count > limits.maxEntries) throw tooLarge('count')
+      if (entry.originalSize > limits.maxEntryBytes) throw tooLarge('entry')
+      total += entry.originalSize
+      if (total > limits.maxTotalBytes) throw tooLarge('total')
+      return true
+    },
+  })
   const cache = new Map<string, any>()
   const norm = (p: string) => p.replace(/^\//, '')
   return {
