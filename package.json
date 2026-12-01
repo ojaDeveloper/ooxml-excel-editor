@@ -80,7 +80,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "typecheck": "vue-tsc --noEmit",
+    "test:package": "node scripts/check-packed.mjs",
+    "typecheck": "vue-tsc --noEmit && tsc --noEmit -p tsconfig.vue2.json",
     "prepublishOnly": "npm run build"
   },
   "peerDependencies": {

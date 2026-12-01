@@ -397,7 +397,7 @@ viewer.value.getRangeData(viewer.value.getSelection())  // 取"我选中的"区�
 |---|---|
 | `ExcelViewer` | 预览/编辑组件(各框架入口各自的) |
 | `default` | Vue 3 / Vue 2 入口默认导出 = Vue 插件(`app.use`) |
-| **解析/加载** | `openWorkbook(src)`(一行门面 = 归一化 + 解析,Node/浏览器通用)· `parseWorkbook(buffer)`(`ArrayBuffer\|Uint8Array → Promise<WorkbookModel>`,优先 Worker)· `loadArrayBuffer(src)`(多种输入归一)· `jsonToWorkbook(data)`(数据直建模型) |
+| **解析/加载** | `openWorkbook(src)`(一行门面 = 归一化 + 解析,Node/浏览器通用)· `parseWorkbook(buffer)`(`ArrayBuffer\|Uint8Array → Promise<WorkbookModel>`，在调用线程执行)· `loadArrayBuffer(src)`(多种输入归一)· `jsonToWorkbook(data)`(数据直建模型) |
 | **读数据 API** | `getCellValue` / `getCellText` / `getCellStyle` / `getSheetData` / `getRangeData` / `sheetToJSON` / `getWorkbookJSON` / `cellDisplayText` |
 | **格式/工具** | `formatValue`(数字格式)· `cellKey` · `colIndexToLetters` |
 | **插件 / 主题** | `definePlugin` · `DEFAULT_THEME` / `mergeTheme` |
@@ -600,7 +600,9 @@ MIT
 
 **🔗 Live demo: https://ojadeveloper.github.io/ooxml-excel-editor/**
 
-A **Vue 3 + Vue 2 + React high-fidelity `.xlsx` preview & edit component** with a from-scratch parser and canvas renderer. Renders cells, number formats, merges, conditional formatting, images, charts (via ECharts), sparklines, comments, data validation, frozen panes, and supports selection / copy / hyperlinks. **Read-only by default**; set `editable` to enable editing — cell values / styles / column-row sizes / floating images / insert-delete rows-cols, with undo-redo, before/after full-snapshot events, dirty tracking + reset-to-original, swappable formula recalc engine, custom cell editors, and **export back to .xlsx / JSON / CSV**. Parsing runs in a Web Worker (with main-thread fallback). Only the framework (`vue` / `react`) is a peer dependency; `exceljs` / `fflate` / `jspdf` / `hyperformula` are bundled into `dist` (no manual install).
+A **Vue 3 + Vue 2 + React high-fidelity `.xlsx` preview & edit component** with a canvas renderer. It renders cells, number formats, merges, conditional formatting, images, charts, sparklines, comments, data validation and frozen panes. **Read-only by default**; `editable` enables editing, undo/redo, optional formula recalculation and export to XLSX, JSON or CSV.
+
+The published components and demos try a lazy Web Worker for files at least 256 KiB. Smaller files or environments that block Blob Workers use the main thread. The `/core` API parses on its caller's thread. The parser rejects files over 256 MiB compressed, 256 MiB per ZIP entry, 512 MiB total uncompressed, or 20,000 entries.
 
 ```bash
 npm i ooxml-excel-editor vue

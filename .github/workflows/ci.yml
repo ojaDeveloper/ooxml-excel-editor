@@ -19,3 +19,37 @@ jobs:
       - run: npm run typecheck
       - run: npm run test
       - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - run: |
+          mkdir -p test-results/ci-pack
+          npm pack --pack-destination test-results/ci-pack
+          npm run test:package -- test-results/ci-pack/*.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarball
+          path: test-results/ci-pack/*.tgz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-failures
+          path: |
+            test-results/**/trace.zip
+            test-results/**/error-context.md
+            test-results/**/*.png
+          if-no-files-found: ignore
+
+  node18-consumer:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 18
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-tarball
+          path: test-results/ci-pack
+      - run: npm run test:package -- --core-only test-results/ci-pack/*.tgz

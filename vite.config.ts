@@ -71,6 +71,7 @@ export default defineConfig(({ mode, command }) => {
   return {
     base: isDemoSite ? './' : devBase,
     root: rootDir,
+    cacheDir: devTarget ? fileURLToPath(new URL(`./node_modules/.vite-${devTarget}`, import.meta.url)) : undefined,
     publicDir: devTarget === 'vue2'
       ? fileURLToPath(new URL('./public', import.meta.url))
       : 'public',
@@ -81,6 +82,7 @@ export default defineConfig(({ mode, command }) => {
       host: true,
       port,
       strictPort: true,
+      watch: { ignored: ['**/test-results/**', '**/playwright-report/**', '**/*.local/**'] },
       // 放行经内网穿透/反代域名 (frp-cat.com 等) 访问 dev server —— Vite 默认只放行 localhost.
       // 仅本地开发用; 不影响 lib/demo 构建产物.
       allowedHosts: true,
