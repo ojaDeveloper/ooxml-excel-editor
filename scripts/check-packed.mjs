@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 
 const inputs = process.argv.slice(2)
 const coreOnly = inputs.includes('--core-only')
-const suppliedArchive = inputs.find(arg => arg !== '--core-only')
+const auditProduction = inputs.includes('--audit-production')
+const suppliedArchive = inputs.find(arg => !arg.startsWith('--'))
 const npmCli = process.env.npm_execpath
 if (!npmCli) throw new Error('Run through npm run test:package so the active npm CLI is available.')
 
@@ -45,7 +46,8 @@ function checkTypes(cwd, source, resolution = 'bundler') {
     '--noEmit', '--module', module, '--moduleResolution', resolution, input], { cwd })
 }
 
-checkRuntime(consumer('node', []), `
+const nodeConsumer = consumer('node', [])
+checkRuntime(nodeConsumer, `
 import assert from 'node:assert/strict'
 import { jsonToWorkbook, openWorkbook, getCellValue, workbookToXlsxBytes } from 'ooxml-excel-editor/core'
 const original = jsonToWorkbook([['packed', 17]])
@@ -55,6 +57,22 @@ assert.equal(getCellValue(reopened.sheets[0], 0, 0), 'packed')
 assert.equal(getCellValue(reopened.sheets[0], 0, 1), 17)
 console.log('Node packed XLSX round-trip passed:', process.version)
 `)
+
+if (auditProduction) {
+  const audit = spawnSync(process.execPath, [npmCli, 'audit', '--omit=dev', '--json', '--audit-level=moderate'], {
+    cwd: nodeConsumer, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  if (audit.error) throw audit.error
+  writeFileSync(join(work, 'consumer-production-audit.json'), audit.stdout)
+  const inventory = ['exceljs', 'hyperformula', 'jspdf', 'dompurify', 'html2canvas', 'canvg'].map(name => {
+    const filename = resolve('node_modules', name, 'package.json')
+    const { version } = JSON.parse(readFileSync(filename, 'utf8'))
+    return { name, version }
+  })
+  writeFileSync(join(work, 'bundle-dependency-inventory.json'), JSON.stringify(inventory, null, 2) + '\n')
+  if (audit.status !== 0) throw new Error(`Packed production audit failed; see ${work}`)
+  console.log('Packed production audit passed; embedded dependency inventory saved:', work)
+}
 
 if (!coreOnly) {
   const modern = consumer('modern', ['vue@3', 'react@18', 'react-dom@18', '@types/react@18', '@types/react-dom@18'])

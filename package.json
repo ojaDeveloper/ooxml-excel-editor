@@ -81,6 +81,7 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "test:package": "node scripts/check-packed.mjs",
+    "audit:package": "node scripts/check-packed.mjs --core-only --audit-production",
     "typecheck": "vue-tsc --noEmit && tsc --noEmit -p tsconfig.vue2.json",
     "prepublishOnly": "npm run build"
   },
@@ -105,7 +106,7 @@
     }
   },
   "dependencies": {
-    "echarts": "^5.5.0",
+    "echarts": "^6.1.0",
     "fast-xml-parser": "^5.12.1",
     "fflate": "^0.8.2"
   },
@@ -118,7 +119,6 @@
     "@vitejs/plugin-vue": "^5.2.1",
     "@vitejs/plugin-vue2": "^2.3.4",
     "@vue/composition-api": "^1.7.2",
-    "echarts": "^5.5.1",
     "exceljs": "^4.4.0",
     "hyperformula": "^3.3.0",
     "jsdom": "^29.1.1",

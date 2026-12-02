@@ -26,6 +26,15 @@ jobs:
           mkdir -p test-results/ci-pack
           npm pack --pack-destination test-results/ci-pack
           npm run test:package -- test-results/ci-pack/*.tgz
+          npm run audit:package -- test-results/ci-pack/*.tgz
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-audit
+          path: |
+            test-results/package-smoke-*/consumer-production-audit.json
+            test-results/package-smoke-*/bundle-dependency-inventory.json
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: npm-tarball
