@@ -73,7 +73,7 @@ viewer.value?.createPivotTable({
 **.xlsx 两种保真模式**:
 
 - **`rebuild`(默认)** —— **从编辑后模型完整重建**:遍历 cells/公式/样式(字体/填充/边框/对齐/数字格式)/合并/行高列宽/冻结/图片/**条件格式**(1.9.0 起)/**批注**(1.11.0 起) 重组成 ExcelJS 工作簿。干净、所见即所得。数据验证(1.16.0)、**工作表保护 + 单元格锁定(1.16.0)** 均按模型回写往返;**丢失**原件里我们不建模的部分(VBA 宏、复杂 DrawingML/图表 等)。工作簿保护经 zip 层回注 `<workbookProtection>`(ExcelJS 不建模,故已有保护读不回)。图片导出区分 oneCell/twoCell 锚点 + 子格 EMU 偏移。
-- **`overlay`(`exportXlsx({ fidelity: 'overlay' })`)** —— **重载原始 .xlsx,只把编辑后的 值/样式/合并/行高列宽/冻结 叠加上去**,**保留** ExcelJS 能往返的其余部分(条件格式 / 数据验证 / 打印设置 / 定义名 / 图表 等)。组件加载时自动留存原件字节供其使用;缺原件时自动回退 `rebuild`。注:overlay 不反映**增删行列 / 图片**编辑(那类用 `rebuild`)。
+- **`overlay`(`exportXlsx({ fidelity: 'overlay' })`)** —— 按名称匹配原始工作表，叠加模型中的值、样式、合并、行高列宽、冻结和打印设置；按模型顺序输出，不保留模型中不存在的表。名称不匹配的表按新表重建。设置 `pageSetup.printArea = undefined` 表示显式清除。组件加载时自动留存原件字节；缺原件时回退 `rebuild`。浮动图仅支持清空全部可识别且无附件混用的原图，其余图片和无法完整反映的结构编辑仍建议 `rebuild`。
 
 公共选项:`target`(`'active'`(默认)/`'all'`/索引/索引数组)、`range`(限定单元格区域)、`scale`(清晰度,默认 2)、`includeHeaders`、`gridlines`、`background`;PDF/打印另有 `format`(a4/a3/letter/`[宽,高]mm`)、`orientation`、`margin`(mm)、`fitToWidth`。
 

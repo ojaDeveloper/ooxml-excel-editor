@@ -100,6 +100,8 @@ viewer/    OverlayManager(图片/图表/形状 DOM 叠加层)+ LightboxHost(图�
 
 导出编排单独抽在 `export/WorkbookExporter`,靠一个 `ExporterHost` 取数器(工作簿/活动表/复用 renderer/渲染配置/文件名)与控制器解耦,壳不感知。
 
+XLSX writer 的 overlay 分支以模型中的工作表名称和顺序为准；不拿原件下标当回退。两种导出模式共享数据验证写出逻辑：首条命中通过不相交的范围表达；移动校验范围起点会改变相对公式含义时拒绝导出。
+
 ## 加功能改哪(决策树)
 
 - **新渲染能力 / 新交互 / 新查筛逻辑** → 做进 `ViewerController`(或它依赖的 `core/render`、`core/layout`)。**三壳都接上**,各自补 e2e。

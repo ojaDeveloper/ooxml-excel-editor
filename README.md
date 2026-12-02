@@ -123,6 +123,8 @@ toCsv(sheet)                            // CSV 文本
 
 **② 高保真往返编辑** —— 打开真实 .xlsx → 程序化改值/样式 → 保样式回写(`overlay` 保留原件的样式/条件格式/图片/透视表,裸 exceljs 会丢):
 
+Overlay 按工作表名称匹配原件，按模型顺序输出，并移除模型中不存在的表。改名的表按新表重建；需要保留原表未建模的元数据时请保留表名。冻结窗格可取消，打印区域可通过显式设置 `pageSetup.printArea = undefined` 清除。仅部分删除或移动浮动图时仍建议用 `rebuild`。
+
 ```ts
 import { readFileSync, writeFileSync } from 'node:fs'
 import { openWorkbook, setCellValue, applyStyleOverride, workbookToXlsxBytes } from 'ooxml-excel-editor/core'
