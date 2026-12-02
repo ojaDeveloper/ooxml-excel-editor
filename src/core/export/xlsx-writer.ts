@@ -524,11 +524,20 @@ export async function workbookToXlsxBytes(workbook: WorkbookModel, opts: XlsxExp
     checkAborted(opts.signal)
     const wb = new ExcelJS.Workbook()
     await loadExcelJsWorkbook(wb, openPackage(opts.sourceBuffer), opts.sourceBuffer)
+    const targetNames = new Set(workbook.sheets.map(sheet => sheet.name))
+    if (targetNames.size !== workbook.sheets.length) throw new Error('Overlay export requires unique worksheet names')
+    for (const original of wb.worksheets) {
+      if (!targetNames.has(original.name)) wb.removeWorksheet(original.id)
+    }
     for (let i = 0; i < workbook.sheets.length; i++) {
       checkAborted(opts.signal)
       const sheet = workbook.sheets[i]
-      const ws = wb.worksheets[i] ?? wb.getWorksheet(sheet.name) ?? wb.addWorksheet(sheet.name || `Sheet${i + 1}`)
-      applyModelOntoSheet(ws, sheet)
+      const existing = wb.getWorksheet(sheet.name)
+      const ws = existing ?? wb.addWorksheet(sheet.name || `Sheet${i + 1}`)
+      ws.orderNo = i + 1
+      ws.state = sheet.state
+      if (existing) applyModelOntoSheet(ws, sheet)
+      else writeSheet(ws, sheet, wb)
       opts.onProgress?.({ stage: 'write', sheetIndex: i, ratio: (i + 1) / workbook.sheets.length, label: `写入 ${sheet.name}` })
     }
     opts.onProgress?.({ stage: 'zip', ratio: undefined, label: 'zip 压缩 .xlsx…' })

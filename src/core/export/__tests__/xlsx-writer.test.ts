@@ -203,6 +203,22 @@ describe('xlsx-writer 往返(从模型重建 → 重解析,值/样式/合并/几
 })
 
 describe('xlsx-writer overlay 高保真(重载原件叠加;F3)', () => {
+  it('keeps data with its worksheet name when sheets are reordered or removed', async () => {
+    const original = new ExcelJS.Workbook()
+    for (const [name, value] of [['North', 'north'], ['Archived', 'excluded'], ['South', 'south']]) {
+      original.addWorksheet(name).getCell('A1').value = value
+    }
+    const sourceBuffer = await original.xlsx.writeBuffer()
+    const model = await parseWorkbook(sourceBuffer)
+    model.sheets = [model.sheets[2], model.sheets[0]]
+    const reopened = new ExcelJS.Workbook()
+    await reopened.xlsx.load(await (await workbookToXlsxBlob(model, { fidelity: 'overlay', sourceBuffer })).arrayBuffer())
+    expect(reopened.worksheets.map(ws => [ws.name, ws.getCell('A1').value])).toEqual([
+      ['South', 'south'], ['North', 'north'],
+    ])
+    expect(reopened.getWorksheet('Archived')).toBeUndefined()
+  })
+
   it('round-trips removed notes and rules, unhidden dimensions and the modeled filter', async () => {
     const source = new ExcelJS.Workbook()
     const ws = source.addWorksheet('Data')
