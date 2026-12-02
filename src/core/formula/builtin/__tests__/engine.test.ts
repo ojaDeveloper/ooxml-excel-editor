@@ -1,6 +1,27 @@
 import { describe, it, expect } from 'vitest'
 import { BuiltinFormulaEngine } from '../index'
 import { cellKey, type SheetModel, type WorkbookModel } from '../../../model/types'
+import ExcelJS from 'exceljs'
+import { parseWorkbook } from '../../../parser/index'
+
+it.each([false, true])('reads real XLSX date values with date1904=%s', async date1904 => {
+  const original = new ExcelJS.Workbook()
+  original.properties.date1904 = date1904
+  original.addWorksheet('Dates').getCell('A1').value = new Date(Date.UTC(2026, 0, 15, 18))
+  const model = await parseWorkbook(await original.xlsx.writeBuffer())
+  const engine = new BuiltinFormulaEngine()
+  engine.setSheets(model)
+  const formulas = [
+    ['=YEAR(A1)', 2026], ['=MONTH(A1)', 1], ['=DAY(A1)', 15],
+    ['=TEXT(A1,"yyyy-mm-dd")', '2026-01-15'],
+    ['=TEXT(DATE(2026,1,15),"yyyy-mm-dd")', '2026-01-15'],
+    ['=DAY(DATE(2026,1,15)+0.75)', 15],
+  ] as const
+  for (const [formula, result] of formulas) {
+    engine.setCell(0, 0, 1, formula)
+    expect(engine.getValue(0, 0, 1), formula).toBe(result)
+  }
+})
 
 /** A1 串 → {row,col} */
 function a1(ref: string): { row: number; col: number } {

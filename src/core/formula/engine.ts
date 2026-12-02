@@ -7,6 +7,7 @@
  */
 import type { CellModel, WorkbookModel } from '../model/types'
 import type { CellValue } from '../model/data-access'
+import { dateToSerial } from '../format/number-format'
 
 /** 一个被引擎判定为"值变了"的格(含算出的新值)。sheet = 0-based 工作表索引。 */
 export interface DirtyCell {
@@ -32,9 +33,9 @@ export type FormulaEngineFactory = () => Promise<FormulaEngine>
 
 /**
  * 取一个格喂给引擎的内容:公式格 → 公式文本(A1 串);值格 → 字面值;空/日期 → 见下。
- * 日期暂以 null 入引擎(v1 不支持公式引用日期格运算,避免类型不匹配;后续可换 Excel 序列号)。
+ * Pass the workbook date system to convert Date values into Excel serials.
  */
-export function cellContentForEngine(cell: CellModel | null): string | number | boolean | null {
+export function cellContentForEngine(cell: CellModel | null, date1904?: boolean): string | number | boolean | null {
   if (!cell || cell.type === 'empty') return null
   if (cell.type === 'formula') {
     const f = cell.formula
@@ -44,7 +45,8 @@ export function cellContentForEngine(cell: CellModel | null): string | number | 
   }
   const raw = cell.raw
   if (typeof raw === 'number' || typeof raw === 'boolean' || typeof raw === 'string') return raw
-  return null // Date / 其它:v1 不入引擎
+  if (date1904 !== undefined && raw instanceof Date && Number.isFinite(raw.getTime())) return dateToSerial(raw, date1904)
+  return null
 }
 
 export type { CellValue }

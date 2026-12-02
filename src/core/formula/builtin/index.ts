@@ -7,7 +7,7 @@
  */
 import type { WorkbookModel } from '../../model/types'
 import type { CellValue } from '../../model/data-access'
-import type { DirtyCell, FormulaEngine } from '../engine'
+import { cellContentForEngine, type DirtyCell, type FormulaEngine } from '../engine'
 import { parseFormula, type Node } from './parse'
 import { evalAst, type RefResolver } from './eval'
 import { type Scalar, FErr, ERR, isErr } from './values'
@@ -50,7 +50,7 @@ export class BuiltinFormulaEngine implements FormulaEngine {
       const s = wb.sheets[i]
       const cells = new Map<string, EngCell>()
       for (const cell of s.cells.values()) {
-        const content = cellModelContent(cell)
+        const content = cellContentForEngine(cell, this.date1904)
         if (content == null) continue
         cells.set(KEY(i, cell.row, cell.col), this.makeCell(i, cell.row, cell.col, content, false))
       }
@@ -204,12 +204,6 @@ export class BuiltinFormulaEngine implements FormulaEngine {
 }
 
 // ---------------- 辅助 ----------------
-function cellModelContent(cell: { type: string; formula?: string; raw: unknown }): string | number | boolean | null {
-  if (cell.type === 'formula') { const f = cell.formula; if (!f) return null; return f[0] === '=' ? f : '=' + f }
-  const raw = cell.raw
-  if (typeof raw === 'number' || typeof raw === 'boolean' || typeof raw === 'string') return raw
-  return null
-}
 function extractPrec(node: Node, curSheet: number, nameIdx: Map<string, number>): Prec[] {
   const out: Prec[] = []
   const walk = (n: Node): void => {

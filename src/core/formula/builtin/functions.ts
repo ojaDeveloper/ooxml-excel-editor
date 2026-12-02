@@ -3,7 +3,8 @@
  * 约定:每个函数收已求值的参数(EvalResult[]),返回 Scalar。错误就近传播。
  */
 import { type EvalResult, type Scalar, FErr, ERR, isErr, isMatrix, flatten, scalarOf, toNum, toStr, toBool, numToStr } from './values'
-import { formatValue } from '../../format/number-format'
+import { dateToSerial, formatValue } from '../../format/number-format'
+import { serialToDate } from '../../format/date-serial'
 
 export type FnImpl = (args: EvalResult[], date1904?: boolean) => Scalar
 
@@ -209,18 +210,22 @@ const COUNTIF: FnImpl = (a) => sumifCore([a[0], a[1], a[0]], 'count')
 const AVERAGEIF: FnImpl = (a) => sumifCore(a, 'avg')
 
 // ---------- 日期(Excel 序列值;1900 历法,忽略 1900 闰年 bug 对 >=1900-03 的日期无影响)----------
-const EPOCH = Date.UTC(1899, 11, 30)
-const DAY_MS = 86_400_000
-function serialOf(y: number, m: number, d: number): number { return Math.round((Date.UTC(y, m - 1, d) - EPOCH) / DAY_MS) }
-function dateOfSerial(serial: number): Date { return new Date(EPOCH + Math.round(serial) * DAY_MS) }
-function todaySerial(): number { const n = new Date(); return serialOf(n.getFullYear(), n.getMonth() + 1, n.getDate()) }
-const TODAY: FnImpl = () => todaySerial()
-const NOW: FnImpl = () => { const n = new Date(); return todaySerial() + (n.getHours() * 3600 + n.getMinutes() * 60 + n.getSeconds()) / 86400 }
-const DATE: FnImpl = (a) => { const y = num1(a[0]), m = num1(a[1]), d = num1(a[2]); if (isErr(y)) return y; if (isErr(m)) return m; if (isErr(d)) return d; return serialOf(y, m, d) }
-const YEAR: FnImpl = (a) => { const n = num1(a[0]); return isErr(n) ? n : dateOfSerial(n).getUTCFullYear() }
-const MONTH: FnImpl = (a) => { const n = num1(a[0]); return isErr(n) ? n : dateOfSerial(n).getUTCMonth() + 1 }
-const DAY: FnImpl = (a) => { const n = num1(a[0]); return isErr(n) ? n : dateOfSerial(n).getUTCDate() }
-const WEEKDAY: FnImpl = (a) => { const n = num1(a[0]); if (isErr(n)) return n; return dateOfSerial(n).getUTCDay() + 1 }
+function localClockSerial(date1904: boolean, withTime: boolean): number {
+  const n = new Date()
+  return dateToSerial(new Date(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate(),
+    withTime ? n.getHours() : 0, withTime ? n.getMinutes() : 0, withTime ? n.getSeconds() : 0)), date1904)
+}
+const TODAY: FnImpl = (_, date1904 = false) => localClockSerial(date1904, false)
+const NOW: FnImpl = (_, date1904 = false) => localClockSerial(date1904, true)
+const DATE: FnImpl = (a, date1904 = false) => {
+  const y = num1(a[0]), m = num1(a[1]), d = num1(a[2])
+  if (isErr(y)) return y; if (isErr(m)) return m; if (isErr(d)) return d
+  return dateToSerial(new Date(Date.UTC(y, m - 1, d)), date1904)
+}
+const YEAR: FnImpl = (a, date1904) => { const n = num1(a[0]); return isErr(n) ? n : serialToDate(n, date1904).getUTCFullYear() }
+const MONTH: FnImpl = (a, date1904) => { const n = num1(a[0]); return isErr(n) ? n : serialToDate(n, date1904).getUTCMonth() + 1 }
+const DAY: FnImpl = (a, date1904) => { const n = num1(a[0]); return isErr(n) ? n : serialToDate(n, date1904).getUTCDate() }
+const WEEKDAY: FnImpl = (a, date1904) => { const n = num1(a[0]); return isErr(n) ? n : serialToDate(n, date1904).getUTCDay() + 1 }
 const DAYS: FnImpl = (a) => { const e = num1(a[0]), s = num1(a[1]); if (isErr(e)) return e; if (isErr(s)) return s; return Math.round(e - s) }
 
 export const FUNCTIONS: Record<string, FnImpl> = {

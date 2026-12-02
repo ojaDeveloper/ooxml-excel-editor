@@ -10,6 +10,7 @@ import type { WorkbookModel } from '../model/types'
 import { cellKey } from '../model/types'
 import { setCellComputed } from '../model/mutations'
 import { cellContentForEngine, type DirtyCell, type FormulaEngine } from './engine'
+import { BuiltinFormulaEngine } from './builtin'
 import type { CellPos } from '../edit/commands'
 
 /** 把 editedCells 同步进引擎,收集所有受影响格(含跨表依赖),**不写模型**。 */
@@ -21,9 +22,10 @@ export function collectDirty(
 ): DirtyCell[] {
   const sheetModel = wb.sheets[activeSheet]
   const dirty = new Map<string, DirtyCell>()
+  const date1904 = engine instanceof BuiltinFormulaEngine ? wb.date1904 : undefined
   for (const p of editedCells) {
     const cell = sheetModel?.cells.get(cellKey(p.row, p.col)) ?? null
-    for (const dc of engine.setCell(activeSheet, p.row, p.col, cellContentForEngine(cell))) {
+    for (const dc of engine.setCell(activeSheet, p.row, p.col, cellContentForEngine(cell, date1904))) {
       dirty.set(`${dc.sheet}:${dc.row}:${dc.col}`, dc)
     }
   }
