@@ -24,8 +24,26 @@ function int1(v: EvalResult): number | FErr { const n = num1(v); return isErr(n)
 const SUM: FnImpl = (a) => { const n = nums(a); return isErr(n) ? n : n.reduce((x, y) => x + y, 0) }
 const PRODUCT: FnImpl = (a) => { const n = nums(a); return isErr(n) ? n : n.reduce((x, y) => x * y, 1) }
 const AVERAGE: FnImpl = (a) => { const n = nums(a); if (isErr(n)) return n; return n.length ? n.reduce((x, y) => x + y, 0) / n.length : ERR.div0() }
-const MAX: FnImpl = (a) => { const n = nums(a); if (isErr(n)) return n; return n.length ? Math.max(...n) : 0 }
-const MIN: FnImpl = (a) => { const n = nums(a); if (isErr(n)) return n; return n.length ? Math.min(...n) : 0 }
+const extreme = (combine: (x: number, y: number) => number): FnImpl => (args) => {
+  let result: number | undefined
+  const add = (value: Scalar): void => {
+    if (typeof value === 'number') result = result === undefined ? value : combine(result, value)
+  }
+  for (const arg of args) {
+    if (isMatrix(arg)) {
+      for (const row of arg.rows) for (const value of row) {
+        if (isErr(value)) return value
+        add(value)
+      }
+    } else {
+      if (isErr(arg)) return arg
+      add(arg)
+    }
+  }
+  return result ?? 0
+}
+const MAX = extreme(Math.max)
+const MIN = extreme(Math.min)
 const COUNT: FnImpl = (a) => nums(a) instanceof FErr ? (nums(a) as FErr) : (nums(a) as number[]).length
 const COUNTA: FnImpl = (a) => { let c = 0; for (const x of a) for (const s of flatten(x)) if (s !== null && s !== '') c++; return c }
 const COUNTBLANK: FnImpl = (a) => { let c = 0; for (const x of a) for (const s of flatten(x)) if (s === null || s === '') c++; return c }

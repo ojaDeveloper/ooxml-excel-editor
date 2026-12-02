@@ -2,6 +2,15 @@ import { expect, it } from 'vitest'
 import { BuiltinFormulaEngine } from '../index'
 import { jsonToWorkbook } from '../../../loader-json'
 
+it('evaluates MIN and MAX over a range larger than the JS argument limit', () => {
+  const engine = new BuiltinFormulaEngine()
+  engine.setSheets(jsonToWorkbook(Array.from({ length: 200000 }, (_, i) => [i - 4])))
+  engine.setCell(0, 0, 1, '=MIN(A1:A200000)')
+  engine.setCell(0, 0, 2, '=MAX(A1:A200000)')
+  expect(engine.getValue(0, 0, 1)).toBe(-4)
+  expect(engine.getValue(0, 0, 2)).toBe(199995)
+})
+
 it('recalculates the final cell of a large cross-sheet range and its downstream formula', () => {
   const model = jsonToWorkbook({ sheets: [
     { name: 'Results', rows: [['Result']] },
