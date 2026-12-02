@@ -399,6 +399,26 @@ describe('EditController — WPS 内嵌图 ⇄ 浮动图互转(第二期)', () =
 })
 
 describe('EditController — 行列结构编辑(E7)', () => {
+  it('text to columns rejects a blocked write without changing data or undo history', () => {
+    const range = { top: 0, left: 0, bottom: 0, right: 0 }
+    for (const readOnly of [false, true]) {
+      const { sheet, ec, events } = setup(new Set(readOnly ? ['0:1'] : []))
+      ec.editCell(0, 0, '3,999')
+      ec.editCell(0, 1, 6)
+      ec.reset()
+      events.length = 0
+      if (!readOnly) sheet.dataValidationRules = [{
+        range: { ...range, left: 1, right: 1 }, type: 'whole', operator: 'between',
+        formulae: [1, 10], allowBlank: false, showErrorMessage: true, errorStyle: 'stop',
+      }]
+      expect(ec.textToColumns(range, ',')).toBe(false)
+      expect(sheet.cells.get(cellKey(0, 0))?.raw).toBe('3,999')
+      expect(sheet.cells.get(cellKey(0, 1))?.raw).toBe(readOnly ? undefined : 6)
+      expect(ec.canUndo()).toBe(false)
+      expect(events.some(event => event.event === 'cell-change')).toBe(false)
+    }
+  })
+
   it('insertRows:格下移 + 发 struct-change + undo 还原', () => {
     const { sheet, ec, events } = setup()
     sheet.cells.set(cellKey(2, 0), { row: 2, col: 0, type: 'number', raw: 5, styleId: 0 } as never)

@@ -696,28 +696,26 @@ export class EditController {
   /** 文本分列:把 range 单列每格按 delimiter 拆分,写入本行 col、col+1…(向右覆盖)。单次撤销。 */
   textToColumns(range: MergeRange, delimiter: string): boolean {
     if (!this.host.isEditingEnabled() || !delimiter) return false
-    const wb = this.host.getWorkbook()
     const sheet = this.host.getSheet()
-    if (!wb || !sheet) return false
+    if (!sheet) return false
     const col = range.left
     const d = this.host.getDate1904()
-    let any = false
-    this.ensureBaseline()
-    const snap = cloneWorkbook(wb)
+    const cells: { row: number; col: number; value: string }[] = []
     for (let r = range.top; r <= range.bottom; r++) {
       const text = getCellText(sheet, r, col, d)
       if (text === '') continue
       const parts = text.split(delimiter)
       if (parts.length <= 1) continue
-      parts.forEach((p, i) => setCellValue(sheet, r, col + i, p))
-      any = true
+      parts.forEach((value, i) => cells.push({ row: r, col: col + i, value }))
     }
-    if (!any) { return false }
-    this.pushUndo({ kind: 'restore-wb', snapshot: snap })
-    this.markDirty()
-    this.host.onModelChange()
-    if (this.host.isRecalcEnabled()) this.refreshEngine()
-    return true
+    const denied = cells.filter(({ row, col }) => !this.host.isEditable(row, col))
+    if (denied.length) {
+      this.host.emit('permission-denied', {
+        reason: 'other', cells: denied.map(({ row, col }) => ({ row, col })), message: '分列目标包含只读单元格，未修改数据。请选择可编辑区域。',
+      } satisfies PermissionDeniedPayload)
+      return false
+    }
+    return this.setCellsBatch(cells)
   }
 
   // ---- 审阅选项卡:单元格锁定 / 工作表保护 / 工作簿保护(均 cloneWorkbook 单次撤销)----
