@@ -75,7 +75,12 @@ export function cloneWorkbook(wb: WorkbookModel): WorkbookModel {
 export function restoreWorkbookInto(live: WorkbookModel, snap: WorkbookModel): void {
   const fresh = cloneWorkbook(snap)
   for (let i = 0; i < live.sheets.length && i < fresh.sheets.length; i++) {
-    Object.assign(live.sheets[i], fresh.sheets[i]) // 换字段值,保 sheet 对象身份
+    const current = live.sheets[i]
+    const target = fresh.sheets[i]
+    for (const key of Object.keys(current) as (keyof SheetModel)[]) {
+      if (!Object.prototype.hasOwnProperty.call(target, key)) Reflect.deleteProperty(current, key)
+    }
+    Object.assign(current, target) // 换字段值,保 sheet 对象身份
   }
   live.sheets.splice(fresh.sheets.length)
   for (let i = live.sheets.length; i < fresh.sheets.length; i++) live.sheets.push(fresh.sheets[i])

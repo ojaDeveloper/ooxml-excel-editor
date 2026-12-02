@@ -3,6 +3,10 @@ import { cloneWorkbook, restoreWorkbookInto } from '../clone'
 import { setCellValue, setColumnWidth } from '../mutations'
 import type { SheetModel, WorkbookModel } from '../types'
 import { cellKey } from '../types'
+import { EditController } from '../../edit/edit-controller'
+import { jsonToWorkbook } from '../../loader-json'
+import { parseWorkbook } from '../../parser/index'
+import { workbookToXlsxBytes } from '../../export/xlsx-writer'
 
 function workbook(): WorkbookModel {
   const sheet = {
@@ -56,6 +60,28 @@ describe('clone — 轻量快照:重负载共享、可变部分克隆(性能)', 
 })
 
 describe('clone — cloneWorkbook + restoreWorkbookInto(脏状态还原;E3.5)', () => {
+  it('removes the first validation rule on undo and reset, including from the export', async () => {
+    const wb = jsonToWorkbook([[1]])
+    const sheet = wb.sheets[0]
+    const edit = new EditController({
+      getWorkbook: () => wb, getSheet: () => sheet, getDate1904: () => false,
+      getActiveSheetIndex: () => 0, isEditingEnabled: () => true, isEditable: () => true,
+      isRecalcEnabled: () => false, getEngineFactory: () => null,
+      onModelChange() {}, rebuildOverlays() {}, emit() {},
+    })
+    const range = { top: 0, left: 0, bottom: 0, right: 0 }
+    expect(edit.setDataValidation({ range, type: 'whole', operator: 'between', formulae: [1, 10], allowBlank: false }, range)).toBe(true)
+    edit.undo()
+    expect(edit.isDirty()).toBe(false)
+    expect(sheet.dataValidationRules).toBeUndefined()
+    expect((await parseWorkbook(await workbookToXlsxBytes(wb))).sheets[0].dataValidationRules ?? []).toEqual([])
+    edit.redo()
+    expect(sheet.dataValidationRules).toHaveLength(1)
+    edit.resetToOriginal()
+    expect(edit.isDirty()).toBe(false)
+    expect(sheet.dataValidationRules).toBeUndefined()
+  })
+
   it('cloneWorkbook 深克隆(改克隆不影响原件)', () => {
     const wb = workbook()
     const snap = cloneWorkbook(wb)
