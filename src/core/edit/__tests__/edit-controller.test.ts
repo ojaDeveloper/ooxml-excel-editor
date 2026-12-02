@@ -399,6 +399,23 @@ describe('EditController — WPS 内嵌图 ⇄ 浮动图互转(第二期)', () =
 })
 
 describe('EditController — 行列结构编辑(E7)', () => {
+  it('honors the individual structure edit options on a protected worksheet', () => {
+    const { sheet, ec, events } = setup()
+    sheet.dimension = { rows: 3, cols: 3 }
+    sheet.sheetProtection = { protected: true, allow: { insertRows: true } }
+    expect(ec.deleteRows(0)).toBe(false)
+    expect(ec.deleteCols(0)).toBe(false)
+    expect(ec.insertCols(0)).toBe(false)
+    expect(sheet.dimension).toEqual({ rows: 3, cols: 3 })
+    expect(ec.isDirty()).toBe(false)
+    expect(ec.canUndo()).toBe(false)
+    expect(events.filter(({ event }) => event === 'struct-change')).toHaveLength(0)
+    expect(ec.insertRows(0)).toBe(true)
+    expect(sheet.dimension.rows).toBe(4)
+    ec.undo()
+    expect(sheet.dimension.rows).toBe(3)
+  })
+
   it('text to columns rejects a blocked write without changing data or undo history', () => {
     const range = { top: 0, left: 0, bottom: 0, right: 0 }
     for (const readOnly of [false, true]) {

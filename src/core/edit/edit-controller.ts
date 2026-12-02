@@ -682,6 +682,7 @@ export class EditController {
       else seen.add(key)
     }
     if (!dupRows.length) return 0
+    if (!this.isStructureAllowed(sheet, 'delete-rows')) return 0
     this.host.beforeStructureChange?.(sheet)
     this.ensureBaseline()
     const snap = cloneWorkbook(wb)
@@ -895,10 +896,22 @@ export class EditController {
   deleteCols(at: number, count = 1): boolean {
     return this.structEdit('delete-cols', at, count)
   }
+  private isStructureAllowed(sheet: SheetModel, op: StructOp): boolean {
+    const option = {
+      'insert-rows': 'insertRows', 'delete-rows': 'deleteRows',
+      'insert-cols': 'insertColumns', 'delete-cols': 'deleteColumns',
+    } as const
+    const protection = sheet.sheetProtection
+    if (!protection?.protected || protection.allow?.[option[op]]) return true
+    this.host.emit('permission-denied', {
+      reason: 'other', cells: [], message: '工作表保护不允许此行列操作。请检查保护选项后重试。',
+    } satisfies PermissionDeniedPayload)
+    return false
+  }
   private structEdit(op: StructOp, at: number, count: number): boolean {
-    if (!this.host.isEditingEnabled() || at < 0 || count <= 0) return false
+    if (!this.host.isEditingEnabled() || !Number.isSafeInteger(at) || !Number.isSafeInteger(count) || at < 0 || count <= 0) return false
     const sheet = this.host.getSheet()
-    if (!sheet) return false
+    if (!sheet || !this.isStructureAllowed(sheet, op)) return false
     this.host.beforeStructureChange?.(sheet)
     this.ensureBaseline()
     const inv = this.exec({ kind: 'struct-edit', op, at, count }, 'api')
