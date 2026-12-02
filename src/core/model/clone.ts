@@ -13,6 +13,13 @@ import type { SheetModel, WorkbookModel } from './types'
 import { cloneCell } from './snapshot'
 import { cloneImageAnchor } from './mutations'
 
+const unfilteredRows = new WeakMap<SheetModel, ReadonlyMap<number, boolean>>()
+
+/** The viewer temporarily hides rows in its live model, but edit snapshots must not persist that state. */
+export function trackUnfilteredRows(sheet: SheetModel, rows: ReadonlyMap<number, boolean>): void {
+  unfilteredRows.set(sheet, rows)
+}
+
 function cloneMap<K, V>(source: Map<K, V>, copy: (value: V) => V): Map<K, V> {
   const result = new Map<K, V>()
   source.forEach((value, key) => result.set(key, copy(value)))
@@ -21,11 +28,16 @@ function cloneMap<K, V>(source: Map<K, V>, copy: (value: V) => V): Map<K, V> {
 
 /** 轻量克隆一张表:编辑会动的字段深克隆,其余(charts/shapes/conditional/DV/pivotTables…)按引用共享。 */
 function cloneSheet(s: SheetModel): SheetModel {
+  const rows = cloneMap(s.rows, v => ({ ...v }))
+  for (const [row, hidden] of unfilteredRows.get(s) ?? []) {
+    const info = rows.get(row)
+    if (info) info.hidden = hidden
+  }
   return {
     ...s, // 共享不可变重负载:charts/shapes/sparklines/conditional/dataValidations/pageSetup/name…
     cells: cloneMap(s.cells, cloneCell),
     merges: s.merges.map((m) => ({ ...m })),
-    rows: cloneMap(s.rows, v => ({ ...v })),
+    rows,
     columns: cloneMap(s.columns, v => ({ ...v })),
     images: s.images.map(cloneImageAnchor), // 新锚点对象、共享 bytes(不可变)
     dimension: { ...s.dimension },

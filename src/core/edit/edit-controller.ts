@@ -112,6 +112,8 @@ export interface EditControllerHost {
   /** 发编辑事件(壳转 emit + 插件派发) */
   emit(event: EditEventName, payload: unknown): void
   onValidationViolation?(violation: ValidationViolation): void
+  /** Restore temporary visibility before changing row/column coordinates or replacing a snapshot. */
+  beforeStructureChange?(sheet?: SheetModel): void
 }
 
 /** 取某列/行当前 px 尺寸(无 Map 项 → 回落默认宽高) */
@@ -680,6 +682,7 @@ export class EditController {
       else seen.add(key)
     }
     if (!dupRows.length) return 0
+    this.host.beforeStructureChange?.(sheet)
     this.ensureBaseline()
     const snap = cloneWorkbook(wb)
     for (let i = dupRows.length - 1; i >= 0; i--) deleteRowsMut(sheet, dupRows[i], 1) // 降序删,索引不串
@@ -896,6 +899,9 @@ export class EditController {
   }
   private structEdit(op: StructOp, at: number, count: number): boolean {
     if (!this.host.isEditingEnabled() || at < 0 || count <= 0) return false
+    const sheet = this.host.getSheet()
+    if (!sheet) return false
+    this.host.beforeStructureChange?.(sheet)
     this.ensureBaseline()
     const inv = this.exec({ kind: 'struct-edit', op, at, count }, 'api')
     if (inv) {
@@ -1225,6 +1231,7 @@ export class EditController {
   resetToOriginal(): boolean {
     const wb = this.host.getWorkbook()
     if (!wb || !this.baseline) return false
+    this.host.beforeStructureChange?.()
     restoreWorkbookInto(wb, this.baseline)
     this.undoStack = []
     this.redoStack = []
@@ -1348,6 +1355,7 @@ export class EditController {
         rewriteWorkbookFormulas(wb, si, cmd.op, cmd.at, cmd.count) // F1:全簿公式引用重写
         inverse = { kind: 'restore-wb', snapshot: snap }
       } else {
+        this.host.beforeStructureChange?.()
         const cur = cloneWorkbook(wb)
         restoreWorkbookInto(wb, cmd.snapshot)
         inverse = { kind: 'restore-wb', snapshot: cur }

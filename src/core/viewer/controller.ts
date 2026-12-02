@@ -19,7 +19,7 @@ import { detectHeaderFreezeRows } from '../model/freeze-header'
 import { anchorRect } from '../overlay/anchor'
 import type { EditConfig } from '../edit/types'
 import { resolveEditable, canEditDimension, normalizeDimTarget, isCellLocked } from '../edit/permissions'
-import { cloneWorkbook } from '../model/clone'
+import { cloneWorkbook, trackUnfilteredRows } from '../model/clone'
 import { EditController, type EditControllerHost, type EditEventName } from '../edit/edit-controller'
 import { builtinFormulaEngineFactory } from '../formula/builtin'
 import type { CellValue, SheetToJSONOptions } from '../model/data-access'
@@ -445,6 +445,11 @@ export class ViewerController {
       getDate1904: () => this.workbook?.date1904 ?? false,
       isEditable: (row, col) => this.isCellEditable(row, col),
       onValidationViolation: (v) => this.validationPrompt.showError(v.errorStyle, v.message, v.title),
+      beforeStructureChange: (sheet) => {
+        if (sheet) this.resetFilter(sheet)
+        else this.clearFilterState()
+        this.renderer?.setFilteredCols(new Set(this.filterState.keys()))
+      },
       isEditingEnabled: () => !!this.editCfg.editable,
       getActiveSheetIndex: () => this.activeIndex,
       isRecalcEnabled: () => !!this.editCfg.editable && !!this.editCfg.recalc,
@@ -2608,6 +2613,7 @@ export class ViewerController {
     if (!this.filterState.size) this.restoreFilteredRows(s, this.filterOrigHidden)
     else if (!this.filterOrigHidden.size) {
       for (let row = af.top + 1; row <= bottom; row++) this.filterOrigHidden.set(row, s.rows.get(row)?.hidden ?? false)
+      trackUnfilteredRows(s, this.filterOrigHidden)
     }
     // 预解析条件(前十项/平均 依整列数值折算成具体数字比较)
     const resolvedConds = new Map<number, FilterCondition>()
