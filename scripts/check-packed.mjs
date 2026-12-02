@@ -38,10 +38,11 @@ function checkRuntime(cwd, source) {
   run(process.execPath, [script], { cwd })
 }
 function checkTypes(cwd, source, resolution = 'bundler') {
-  const input = join(cwd, 'types.ts')
+  const input = join(cwd, 'types.mts')
+  const module = resolution === 'node16' || resolution === 'nodenext' ? resolution : 'esnext'
   writeFileSync(input, source)
   run(process.execPath, [resolve('node_modules/typescript/bin/tsc'), '--strict', '--skipLibCheck',
-    '--noEmit', '--module', 'esnext', '--moduleResolution', resolution, input], { cwd })
+    '--noEmit', '--module', module, '--moduleResolution', resolution, input], { cwd })
 }
 
 checkRuntime(consumer('node', []), `
@@ -65,13 +66,14 @@ assert.ok(VueViewer && ReactViewer)
 assert.equal(openWorkbook, reactOpen)
 console.log('Vue 3 and React packed exports passed')
 `)
-  checkTypes(modern, `
+  const modernProbe = `
 import { ExcelViewer as VueViewer, openWorkbook, type WorkbookModel } from 'ooxml-excel-editor'
 import { ExcelViewer as ReactViewer } from 'ooxml-excel-editor/react'
 import { workbookToXlsxBytes } from 'ooxml-excel-editor/core'
 export { VueViewer, ReactViewer, workbookToXlsxBytes }
 export const read: (bytes: Uint8Array) => Promise<WorkbookModel> = openWorkbook
-`)
+`
+  for (const mode of ['bundler', 'node16', 'nodenext']) checkTypes(modern, modernProbe, mode)
 
   const legacy = consumer('vue26', ['vue@2.6.12', '@vue/composition-api@1.7.2'])
   checkRuntime(legacy, `
@@ -92,4 +94,9 @@ export const model = (viewer: InstanceType<typeof ExcelViewer>): WorkbookModel |
 `
   checkTypes(legacy, legacyProbe)
   checkTypes(legacy, legacyProbe, 'node')
+  for (const mode of ['node16', 'nodenext']) checkTypes(legacy, `
+import ExcelViewer, { openWorkbook, type WorkbookModel } from 'ooxml-excel-editor/vue2'
+export { ExcelViewer }
+export const read: (bytes: ArrayBuffer) => Promise<WorkbookModel> = openWorkbook
+`, mode)
 }

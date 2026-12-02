@@ -4,6 +4,7 @@ import vue2 from '@vitejs/plugin-vue2'
 import react from '@vitejs/plugin-react'
 import dts from 'vite-plugin-dts'
 import { fileURLToPath, URL } from 'node:url'
+import { declarationSpecifiers } from './scripts/declaration-specifiers'
 
 /**
  * 构建 / 开发模式矩阵
@@ -35,6 +36,11 @@ export default defineConfig(({ mode, command }) => {
     ...(usePluginVue2 ? [vue2()] : [vue(), react()]),
     ...(isLibBuild
       ? [dts({
+          beforeWriteFile: (path, content) => ({
+            content: declarationSpecifiers(path, content,
+              fileURLToPath(new URL('./src', import.meta.url)),
+              fileURLToPath(new URL('./dist', import.meta.url))),
+          }),
           ...(isVue2Build ? {
             entryRoot: 'src',
             include: ['src/vue2/index.ts', 'src/vue2/ExcelViewer.ts'],
