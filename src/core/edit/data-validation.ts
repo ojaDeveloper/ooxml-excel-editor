@@ -8,8 +8,9 @@
  *  - list / whole / decimal / date / time / textLength:按 type + operator 校验;
  *  - custom:不求值,一律放行(避免误拦)。
  */
-import type { DataValidationRule, SheetModel } from '../model/types'
-import type { CellValue } from '../model/data-access'
+import type { DataValidationRule, SheetModel, WorkbookModel } from '../model/types'
+import { getCellValue, type CellValue } from '../model/data-access'
+import { parseListReference } from '../model/a1'
 
 export interface ValidationViolation {
   rule: DataValidationRule
@@ -23,6 +24,32 @@ export function findValidationRuleAt(sheet: SheetModel, row: number, col: number
   const rules = sheet.dataValidationRules
   if (!rules) return undefined
   return rules.find((r) => row >= r.range.top && row <= r.range.bottom && col >= r.range.left && col <= r.range.right)
+}
+
+/** Read direct list references against the live model instead of the options cached at import. */
+export function liveListOptions(rule: DataValidationRule, workbook: WorkbookModel | null, sheet: SheetModel): string[] | undefined {
+  const formula = rule.formulae[0]
+  const ref = rule.type === 'list' && typeof formula === 'string' ? parseListReference(formula) : null
+  if (!ref) return rule.options
+  const name = ref.sheetName?.toLowerCase()
+  const source = name === undefined ? sheet : workbook?.sheets.find(candidate => candidate.name.toLowerCase() === name)
+  if (!source) return undefined
+  const { top, bottom, left, right } = ref.range
+  const options: string[] = []
+  const append = (value: CellValue) => {
+    if (value != null && !(value instanceof Date)) {
+      const text = String(value).trim()
+      if (text) options.push(text)
+    }
+  }
+  if ((bottom - top + 1) * (right - left + 1) <= 1024) {
+    for (let row = top; row <= bottom; row++) for (let col = left; col <= right; col++) append(getCellValue(source, row, col))
+  } else {
+    const cells = [...source.cells.values()].filter(c => c.row >= top && c.row <= bottom && c.col >= left && c.col <= right)
+    cells.sort((a, b) => a.row - b.row || a.col - b.col)
+    for (const cell of cells) append(cell.raw)
+  }
+  return options
 }
 
 /**

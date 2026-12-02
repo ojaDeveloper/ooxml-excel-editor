@@ -17,7 +17,7 @@ import type { ParsedClipboard } from './clipboard-html'
 import { reviveClipRaw, b64ToBytes, type ClipSnapshot } from './clipboard-snapshot'
 import { applyCommand, affectedOf, isDimCommand, isImageCommand, isStructCommand, type CellPos, type DimAxis, type EditCommand } from './commands'
 import type { PermissionDeniedPayload } from '../plugin'
-import { findValidationRuleAt, validateCellValue, type ValidationViolation } from './data-validation'
+import { findValidationRuleAt, liveListOptions, validateCellValue, type ValidationViolation } from './data-validation'
 
 /** 区域是否全可编辑(per-cell 检查;走 host.isEditable 闸门). 任一只读 → 返 false. */
 function _rangeAllEditableViaHost(host: EditControllerHost, range: MergeRange): boolean {
@@ -332,9 +332,18 @@ export class EditController {
     const sheet = this.host.getSheet()
     if (!sheet?.dataValidationRules?.length) return true
     let warning: ValidationViolation | undefined
+    const resolvedLists = new Map<DataValidationRule, DataValidationRule>()
     for (const { row, col, value } of writes) {
       if (typeof value === 'string' && value.startsWith('=')) continue
-      const rule = findValidationRuleAt(sheet, row, col)
+      let rule = findValidationRuleAt(sheet, row, col)
+      if (rule?.type === 'list') {
+        let resolved = resolvedLists.get(rule)
+        if (!resolved) {
+          resolved = { ...rule, options: liveListOptions(rule, this.host.getWorkbook(), sheet) }
+          resolvedLists.set(rule, resolved)
+        }
+        rule = resolved
+      }
       const violation = rule && validateCellValue(rule, value)
       if (!violation) continue
       if (violation.errorStyle === 'stop') {

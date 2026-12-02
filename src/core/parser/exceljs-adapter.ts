@@ -20,6 +20,8 @@ import type {
   CssColor,
 } from '../model/types'
 import { cellKey, makeDefaultStyle } from '../model/types'
+import { cellRef, colLettersToIndex, parseA1Range, parseListReference } from '../model/a1'
+export { colLettersToIndex, parseA1Range } from '../model/a1'
 import type { ProgressFn } from '../progress'
 import { resolveColor } from '../format/color'
 import { colWidthToPx, rowHeightToPx, DEFAULT_COL_WIDTH_CHARS, DEFAULT_ROW_HEIGHT_PT } from '../layout/units'
@@ -363,18 +365,12 @@ function listOptionsOf(formulae: any, ws: ExcelJS.Worksheet, cache: Map<string, 
     cache.set(f, options)
     return options
   }
-  let ref = f.trim().replace(/^=\s*/, '')
-  const qualified = /^(?:'((?:[^']|'')+)'|([^'!]+))!([^!]+)$/.exec(ref)
-  let source = ws
-  if (qualified) {
-    const name = (qualified[1]?.replace(/''/g, "'") ?? qualified[2]).toLowerCase()
-    const target = ws.workbook.worksheets.find(sheet => sheet.name.toLowerCase() === name)
-    if (!target) return undefined // Includes external workbook references.
-    source = target
-    ref = qualified[3]
-  }
-  const rg = parseA1Range(ref)
-  if (!rg) return undefined
+  const ref = parseListReference(f)
+  if (!ref) return undefined
+  const name = ref.sheetName?.toLowerCase()
+  const source = name === undefined ? ws : ws.workbook.worksheets.find(sheet => sheet.name.toLowerCase() === name)
+  if (!source) return undefined
+  const rg = ref.range
   const out: string[] = []
   const append = (v: ExcelJS.CellValue) => {
     if (v == null) return
@@ -673,34 +669,6 @@ function parseAutoFilter(ws: ExcelJS.Worksheet): MergeRange | undefined {
     if (from && to) return { top: from.row, left: from.col, bottom: to.row, right: to.col }
   }
   return undefined
-}
-
-// ---- A1 解析 ----
-export function colLettersToIndex(letters: string): number {
-  let n = 0
-  for (let i = 0; i < letters.length; i++) {
-    n = n * 26 + (letters.charCodeAt(i) - 64)
-  }
-  return n - 1 // 0-based
-}
-
-function cellRef(a1: string): { row: number; col: number } | null {
-  const m = /^\$?([A-Z]+)\$?(\d+)$/.exec(a1.trim())
-  if (!m) return null
-  return { col: colLettersToIndex(m[1]), row: parseInt(m[2], 10) - 1 }
-}
-
-export function parseA1Range(range: string): MergeRange | null {
-  const parts = range.split(':')
-  const a = cellRef(parts[0])
-  const b = parts[1] ? cellRef(parts[1]) : a
-  if (!a || !b) return null
-  return {
-    top: Math.min(a.row, b.row),
-    left: Math.min(a.col, b.col),
-    bottom: Math.max(a.row, b.row),
-    right: Math.max(a.col, b.col),
-  }
 }
 
 /** ref 可能是 "A1:B2 C3:D4" 多段(空格分隔) */

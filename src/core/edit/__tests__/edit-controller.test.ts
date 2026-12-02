@@ -4,6 +4,8 @@ import type { CellStyle, SheetModel, WorkbookModel } from '../../model/types'
 import type { CellValue } from '../../model/data-access'
 import type { FormulaEngine } from '../../formula/engine'
 import { cellKey } from '../../model/types'
+import { jsonToWorkbook } from '../../loader-json'
+import { setCellValue } from '../../model/mutations'
 
 const styleA = { font: {}, fill: { type: 'none' }, numFmt: 'General' } as unknown as CellStyle
 
@@ -44,6 +46,22 @@ function setup(readOnly: Set<string> = new Set(), editingEnabled = true, engine:
 }
 
 describe('EditController(命令式编辑 + 前后快照事件 + undo/redo)', () => {
+  it('validates against current cells in a cross-sheet list rather than imported options', () => {
+    const { sheet, workbook, ec } = setup()
+    const source = jsonToWorkbook([['New choice'], ['Another choice']]).sheets[0]
+    source.name = "Team's Options"
+    workbook.sheets.push(source)
+    sheet.dataValidationRules = [{
+      range: { top: 0, left: 0, bottom: 0, right: 0 }, type: 'list', allowBlank: true,
+      formulae: ["'Team''s Options'!$A$1:$A$1048576"], options: ['Old choice', 'Another choice'],
+    }]
+    expect(ec.editCell(0, 0, 'New choice')).toBe(true)
+    expect(ec.editCell(0, 0, 'Old choice')).toBe(false)
+    setCellValue(source, 0, 0, 'Old choice')
+    expect(ec.editCell(0, 0, 'New choice')).toBe(false)
+    expect(ec.editCell(0, 0, 'Old choice')).toBe(true)
+  })
+
   it('editCell:改模型 + 发 cell-change(前空→后值)+ 触发重绘', () => {
     const { sheet, ec, events, renders } = setup()
     const ok = ec.editCell(0, 0, 42)

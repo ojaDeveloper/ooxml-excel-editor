@@ -41,7 +41,7 @@ import { PivotDialogHost, PivotFieldPanelHost, type PivotFieldOption, type Pivot
 import { PasteConfigDialogHost } from './paste-config-host'
 import { ReadOnlyPromptHost } from './readonly-prompt-host'
 import { ValidationPromptHost } from './validation-prompt-host'
-import { findValidationRuleAt } from '../edit/data-validation'
+import { findValidationRuleAt, liveListOptions } from '../edit/data-validation'
 import { GridAccessibility } from './grid-accessibility'
 import { ConditionalFormatDialogHost } from './conditional-format-dialog-host'
 import { NumberFormatDialogHost } from './number-format-dialog-host'
@@ -2654,11 +2654,15 @@ export class ViewerController {
   /** 点中下拉按钮 / 命令式: 打开某列筛选浮层(算去重值 + 已选 + 屏幕位置) */
   /** 列表型数据验证下拉:在箭头处弹可选值菜单(复用右键菜单宿主),点选 → editCell(undo 可回退)。 */
   private openDataValidationPicker(cell: { row: number; col: number }, e: MouseEvent): void {
-    const list = this.sheet?.dataValidationLists?.find(
+    const sheet = this.sheet
+    if (!sheet) return
+    const rule = findValidationRuleAt(sheet, cell.row, cell.col)
+    if (rule && rule.type !== 'list') return
+    const options = rule ? liveListOptions(rule, this.workbook, sheet) : sheet.dataValidationLists?.find(
       (l) => cell.row >= l.range.top && cell.row <= l.range.bottom && cell.col >= l.range.left && cell.col <= l.range.right,
-    )
-    if (!list || !list.options.length) return
-    const items: MenuItem[] = list.options.map((o) => ({ label: o, action: () => this.editCell(cell.row, cell.col, o) }))
+    )?.options
+    if (!options?.length) return
+    const items: MenuItem[] = options.map((o) => ({ label: o, action: () => this.editCell(cell.row, cell.col, o) }))
     this.menuHost.show(e.clientX, e.clientY, items)
   }
 
