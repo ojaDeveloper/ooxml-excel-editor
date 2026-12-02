@@ -21,7 +21,9 @@ const MIME: Record<string, string> = {
   webp: 'image/webp',
 }
 
-export function attachDrawings(pkg: RawPackage, sheets: SheetModel[]): void {
+type DrawingTarget = Pick<SheetModel, 'name' | 'images' | 'charts' | 'shapes' | 'attachments'>
+
+export function attachDrawings(pkg: RawPackage, sheets: DrawingTarget[]): void {
   // 1. workbook.xml: sheet name → r:id(顺序)
   const wbXml = pkg.parse('xl/workbook.xml')
   const sheetNodes = toArray(wbXml?.workbook?.sheets?.sheet)
@@ -48,7 +50,7 @@ export function attachDrawings(pkg: RawPackage, sheets: SheetModel[]): void {
   }
 }
 
-function parseDrawing(pkg: RawPackage, drawingPath: string, sheet: SheetModel): void {
+function parseDrawing(pkg: RawPackage, drawingPath: string, sheet: DrawingTarget): void {
   const xml = pkg.parse(drawingPath)
   const wsDr = xml?.wsDr
   if (!wsDr) return

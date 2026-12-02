@@ -18,7 +18,8 @@ import { injectPivotTablesIntoZip, restoreOriginalPivotPartsIntoZip } from './pi
 import type { ExportProgressFn } from '../progress'
 import { checkAborted } from './abort'
 import { loadExcelJsWorkbook } from '../parser/exceljs-namespace'
-import { openPackage } from '../parser/raw-xml'
+import { openPackage, type RawPackage } from '../parser/raw-xml'
+import { attachDrawings } from '../parser/drawing-parser'
 
 export interface XlsxExportOptions {
   /**
@@ -26,7 +27,7 @@ export interface XlsxExportOptions {
    * - `'rebuild'`(默认):从编辑后模型完整重建(干净,但丢原件里我们不建模的部分:条件格式/数据验证/VBA…)。
    * - `'overlay'`:重载原始 .xlsx,只把编辑后的 值/样式/合并/行高列宽/冻结 叠加上去,**保留** ExcelJS
    *   能往返的其余部分(条件格式/数据验证/打印设置/定义名/图表等)。需 `sourceBuffer`(壳自动注入);
-   *   缺原件时自动回退 rebuild。注:overlay 不反映 结构增删行列 / 图片 编辑(那类用 rebuild)。
+ *   缺原件时自动回退 rebuild。支持清空已识别的浮动图片；其余图片编辑仍建议 rebuild。
    *
    * WPS 单元格内嵌图(DISPIMG):两种模式都会在 ExcelJS 写出后**于 zip 层回注** `xl/cellimages.xml`
    * + rels + media + Content_Types/workbook-rels(见 wps-cellimages.ts),从模型重建 → 原有的 + App 内
@@ -325,6 +326,7 @@ function writePageSetupTo(ws: any, sheet: SheetModel): void {
       }
     }
     if (ps.printArea) setup.printArea = rangeRef(ps.printArea)
+    else if (Object.prototype.hasOwnProperty.call(ps, 'printArea')) delete setup.printArea
     if (ps.printTitleRows) setup.printTitlesRow = `${ps.printTitleRows[0] + 1}:${ps.printTitleRows[1] + 1}`
     if (ps.printTitleCols) setup.printTitlesColumn = `${colLetters(ps.printTitleCols[0])}:${colLetters(ps.printTitleCols[1])}`
     // 打印选项(OOXML <printOptions>);ExcelJS 映射 showGridLines / showRowColHeaders
@@ -393,7 +395,7 @@ function writeSheet(ws: any, sheet: SheetModel, wb: any): void {
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 /** overlay:把编辑后模型的 值/样式/合并/行高列宽/冻结 叠加到已加载的原始工作表(保留其余原件部分)。 */
-function applyModelOntoSheet(ws: any, sheet: SheetModel): void {
+function applyModelOntoSheet(ws: any, sheet: SheetModel, source: RawPackage): void {
   const original = ws.model
   // ExcelJS has no note deletion API; its note setter always creates a Note.
   for (const row of original.rows) {
@@ -445,6 +447,16 @@ function applyModelOntoSheet(ws: any, sheet: SheetModel): void {
   }
   if (sheet.freeze && (sheet.freeze.frozenRows || sheet.freeze.frozenCols)) {
     ws.views = [{ state: 'frozen', xSplit: sheet.freeze.frozenCols, ySplit: sheet.freeze.frozenRows }]
+  } else if (sheet.freeze && ws.views?.length) {
+    ws.views = ws.views.map((view: { state: string }) => view.state === 'frozen' ? { state: 'normal' } : view)
+  }
+  if (sheet.images.length === 0 && ws.getImages().length && !sheet.attachments?.length) {
+    const drawings = { name: sheet.name, images: [], shapes: [], charts: [] }
+    attachDrawings(source, [drawings])
+    // Only clear original assets when every ExcelJS image was represented in the editable model.
+    if (drawings.images.length === ws.getImages().length) {
+      ws._media = ws._media.filter((medium: { type: string }) => medium.type !== 'image')
+    }
   }
   // 条件格式(1.9.0:overlay 也按模型重建 —— 未编辑的 parsed 规则用 raw 原样回写,不退化;
   // 用户新建/编辑/删除的反映进去)。注:清空 ws 原 CF 再重建,所以即便全删也对。
@@ -562,7 +574,8 @@ export async function workbookToXlsxBytes(workbook: WorkbookModel, opts: XlsxExp
   if (opts.fidelity === 'overlay' && opts.sourceBuffer) {
     checkAborted(opts.signal)
     const wb = new ExcelJS.Workbook()
-    await loadExcelJsWorkbook(wb, openPackage(opts.sourceBuffer), opts.sourceBuffer)
+    const source = openPackage(opts.sourceBuffer)
+    await loadExcelJsWorkbook(wb, source, opts.sourceBuffer)
     const targetNames = new Set(workbook.sheets.map(sheet => sheet.name))
     if (targetNames.size !== workbook.sheets.length) throw new Error('Overlay export requires unique worksheet names')
     for (const original of wb.worksheets) {
@@ -575,7 +588,7 @@ export async function workbookToXlsxBytes(workbook: WorkbookModel, opts: XlsxExp
       const ws = existing ?? wb.addWorksheet(sheet.name || `Sheet${i + 1}`)
       ws.orderNo = i + 1
       ws.state = sheet.state
-      if (existing) applyModelOntoSheet(ws, sheet)
+      if (existing) applyModelOntoSheet(ws, sheet, source)
       else writeSheet(ws, sheet, wb)
       opts.onProgress?.({ stage: 'write', sheetIndex: i, ratio: (i + 1) / workbook.sheets.length, label: `写入 ${sheet.name}` })
     }
