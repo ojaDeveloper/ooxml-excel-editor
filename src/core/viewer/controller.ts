@@ -247,6 +247,8 @@ export class ViewerController {
 
   // ---- 导出上下文(供 WorkbookExporter 取数) ----
   private workbook: WorkbookModel | null = null
+  private writeContext = 0
+  private disposed = false
   private activeIndex = 0
   private rendererOpts: RendererOptions = {}
   /** 下载默认文件名(壳可随 props 更新) */
@@ -474,6 +476,7 @@ export class ViewerController {
 
   /** 切表/换簿/主题变化: 清状态,重建渲染器,重置滚动,量尺寸,建叠加层,绘制,按需重跑查找 */
   rebuild(sheet: SheetModel, workbook: WorkbookModel, zoom: number, opts: RendererOptions): void {
+    if (this.workbook !== workbook || this.sheet !== sheet) this.writeContext++
     this.attachmentDialog.dispose()
     // 先清状态(选区作废;查找命中作废但保留 query 以便新表重跑;tooltip 隐藏)
     this.selAnchor = null
@@ -765,6 +768,7 @@ export class ViewerController {
   }
 
   dispose(): void {
+    this.disposed = true
     if (this.rafId) cancelAnimationFrame(this.rafId)
     this.rafId = 0
     this.els.scroller.removeEventListener('paste', this.onPasteHandler)
@@ -2161,6 +2165,8 @@ export class ViewerController {
       read?: () => Promise<Array<{ types: string[]; getType: (t: string) => Promise<Blob> }>>
       readText?: () => Promise<string>
     }
+    const context = this.writeContext
+    const at = this.selActive ?? undefined
     const clip = (navigator as unknown as { clipboard?: Clip }).clipboard
     try {
       if (clip?.read) {
@@ -2168,21 +2174,26 @@ export class ViewerController {
         for (const it of items) {
           if (it.types.includes('text/html')) {
             const html = await (await it.getType('text/html')).text()
-            const applied = this.pasteHtmlResult(html, undefined, behaviorOverride)
+            if (!this.isCurrentWriteContext(context)) return false
+            const applied = this.pasteHtmlResult(html, at, behaviorOverride)
             if (applied !== null) return applied
           }
         }
         for (const it of items) {
           const imgType = it.types.find((t) => t.startsWith('image/'))
-          if (imgType && (await this.pasteImageBlob(await it.getType(imgType)))) return true
+          if (!imgType) continue
+          const image = await it.getType(imgType)
+          if (!this.isCurrentWriteContext(context)) return false
+          if (await this.pasteImageBlob(image, at)) return true
         }
       }
     } catch {
       /* read 受限/无权限 → 回退 readText */
     }
     try {
+      if (!this.isCurrentWriteContext(context)) return false
       const text = await clip?.readText?.()
-      return text ? this.pasteText(text) : false
+      return text && this.isCurrentWriteContext(context) ? this.pasteText(text, at) : false
     } catch {
       return false
     }
@@ -2228,6 +2239,9 @@ export class ViewerController {
   // ===== WPS「插入 → 图片」(浮动式 / 嵌入到单元格)=====
   /** 图片插入模式(WPS 图片下拉顶部单选):'float' 浮动式 / 'cell' 嵌入到单元格。默认 float。 */
   private imageInsertMode: 'float' | 'cell' = 'float'
+  private isCurrentWriteContext(context: number): boolean {
+    return !this.disposed && this.writeContext === context && !!this.editCfg.editable && !!this.sheet
+  }
   getImageInsertMode(): 'float' | 'cell' { return this.imageInsertMode }
   setImageInsertMode(mode: 'float' | 'cell'): void { this.imageInsertMode = mode; this.hooks.onRenderTick() /* 刷新工具栏,下拉里模式单选的选中态即时更新 */ }
   /**
@@ -2237,6 +2251,7 @@ export class ViewerController {
   async insertImageBlob(blob: Blob, mode: 'float' | 'cell' = 'float', at?: { row: number; col: number }): Promise<boolean> {
     if (!this.editCfg.editable || !this.sheet) return false
     if (mode === 'cell') return this.pasteImageBlob(blob, at)
+    const context = this.writeContext
     const sel = this.getSelection()
     const start = at ?? this.selActive ?? (sel ? { row: sel.top, col: sel.left } : { row: 0, col: 0 })
     const bytes = new Uint8Array(await blob.arrayBuffer())
@@ -2244,6 +2259,7 @@ export class ViewerController {
     const dataUrl = await blobToDataUrl(blob)
     // WPS 式初始尺寸:物理尺寸(自然像素 ÷ 图片DPI × 96)+ 上限拦截(最长边 ≤ 600px);对齐 WPS,避免高像素照片巨大
     const natural = await decodeImageSize(dataUrl)
+    if (!this.isCurrentWriteContext(context)) return false
     const dim = computeInsertSize(natural, parseImageDpi(bytes, mime))
     const idx = this.addImage({ src: dataUrl, bytes, mime, from: { col: start.col, row: start.row, colOffEmu: 0, rowOffEmu: 0 }, extWidthEmu: pxToEmu(dim.width), extHeightEmu: pxToEmu(dim.height) })
     if (idx < 0) return false
@@ -2259,6 +2275,7 @@ export class ViewerController {
    */
   openImagePicker(mode: 'float' | 'cell' = this.imageInsertMode, opts?: { multiple?: boolean }): boolean {
     if (!this.editCfg.editable || !this.sheet || typeof document === 'undefined') return false
+    const context = this.writeContext
     const input = document.createElement('input')
     input.type = 'file'
     input.accept = 'image/*'
@@ -2269,6 +2286,7 @@ export class ViewerController {
       const files = Array.from(input.files ?? [])
       const base = this.selActive ?? (this.getSelection() ? { row: this.getSelection()!.top, col: this.getSelection()!.left } : { row: 0, col: 0 })
       void (async () => {
+        if (!this.isCurrentWriteContext(context)) { input.remove(); return }
         // 超大图(> 1MB)→ 弹框问是否压缩(一次决定应用到本批所有超大图)
         const oversized = files.filter((f) => f.size > OVERSIZE_BYTES)
         let compress = false
@@ -2279,6 +2297,7 @@ export class ViewerController {
         }
         for (let i = 0; i < files.length; i++) {
           const blob = compress && files[i].size > OVERSIZE_BYTES ? await compressImageBlob(files[i]) : files[i]
+          if (!this.isCurrentWriteContext(context)) break
           await this.insertImageBlob(blob, mode, { row: base.row + i, col: base.col })
         }
         input.remove()
@@ -2303,9 +2322,11 @@ export class ViewerController {
   /** 把一张图片 blob 落到活动格(转内嵌图);剪贴板单图粘贴 / 拖文件进网格用。 */
   async pasteImageBlob(blob: Blob, at?: { row: number; col: number }): Promise<boolean> {
     if (!this.editCfg.editable || !this.sheet) return false
+    const context = this.writeContext
     const sel = this.getSelection()
     const start = at ?? this.selActive ?? (sel ? { row: sel.top, col: sel.left } : { row: 0, col: 0 })
     const bytes = new Uint8Array(await blob.arrayBuffer())
+    if (!this.isCurrentWriteContext(context)) return false
     const mime = blob.type || 'image/png'
     const idx = this.addImage({ src: '', bytes, mime, from: { col: start.col, row: start.row, colOffEmu: 0, rowOffEmu: 0 }, extWidthEmu: pxToEmu(96), extHeightEmu: pxToEmu(96) })
     if (idx < 0) return false
