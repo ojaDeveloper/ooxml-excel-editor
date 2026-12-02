@@ -6,7 +6,7 @@
  * 冻结/图片;**丢失** VBA、工作表保护、复杂 DrawingML(图表/形状按位图另算)、条件格式细节。
  * 接口留口 `fidelity`:日后可加"重载原 ArrayBuffer 叠加"高保真模式,API 不破。
  */
-import type { CellModel, CellStyle, ConditionalRule, ImageAnchor, MergeRange, SheetModel, WorkbookModel } from '../model/types'
+import type { CellModel, CellStyle, ConditionalRule, DataValidationRule, ImageAnchor, MergeRange, SheetModel, WorkbookModel } from '../model/types'
 import { cellKey } from '../model/types'
 import { GridMetrics } from '../layout/grid-metrics'
 import { anchorRect } from '../overlay/anchor'
@@ -496,7 +496,7 @@ function writeDataValidationsTo(ws: any, sheet: SheetModel): void {
   const rules = sheet.dataValidationRules
   if (!ws.dataValidations?.add) return
   ws.dataValidations.model = {}
-  for (const rule of rules ?? []) {
+  for (const rule of nonOverlappingRules(rules ?? [])) {
     const dv: Record<string, unknown> = { type: rule.type, allowBlank: !!rule.allowBlank }
     if (rule.operator) dv.operator = rule.operator
     dv.formulae = rule.type === 'list' && !rule.formulae?.length
@@ -506,6 +506,45 @@ function writeDataValidationsTo(ws: any, sheet: SheetModel): void {
     if (rule.showInputMessage) { dv.showInputMessage = true; if (rule.promptTitle) dv.promptTitle = rule.promptTitle; if (rule.prompt) dv.prompt = rule.prompt }
     try { ws.dataValidations.add(rangeRef(rule.range), dv) } catch { /* ExcelJS 版本差异,跳过 */ }
   }
+}
+
+function subtractRange(source: MergeRange, cover: MergeRange): MergeRange[] {
+  const top = Math.max(source.top, cover.top), bottom = Math.min(source.bottom, cover.bottom)
+  const left = Math.max(source.left, cover.left), right = Math.min(source.right, cover.right)
+  if (top > bottom || left > right) return [source]
+  const rest: MergeRange[] = []
+  if (source.top < top) rest.push({ ...source, bottom: top - 1 })
+  if (bottom < source.bottom) rest.push({ ...source, top: bottom + 1 })
+  if (source.left < left) rest.push({ top, bottom, left: source.left, right: left - 1 })
+  if (right < source.right) rest.push({ top, bottom, left: right + 1, right: source.right })
+  return rest
+}
+
+/** ExcelJS can reorder records; encode first-match precedence with disjoint ranges. */
+function nonOverlappingRules(rules: DataValidationRule[]): DataValidationRule[] {
+  const result: DataValidationRule[] = []
+  for (const rule of rules) {
+    let parts = [rule.range]
+    for (const previous of result) {
+      if (!parts.length) break
+      const { range } = previous
+      if (range.top > rule.range.bottom || range.bottom < rule.range.top ||
+          range.left > rule.range.right || range.right < rule.range.left) continue
+      parts = parts.flatMap(part => subtractRange(part, range))
+    }
+    const couldRebase = rule.formulae.every(value => {
+      const text = String(value).trim()
+      return !text || Number.isFinite(Number(text)) || /^"(?:[^"]|"")*"$/.test(text) ||
+        /^(?:'(?:(?:[^']|'')+)'!|[\w.]+!)?\$[A-Z]+\$\d+(?::\$[A-Z]+\$\d+)?$/i.test(text)
+    })
+    for (const range of parts) {
+      if (!couldRebase && (range.top !== rule.range.top || range.left !== rule.range.left)) {
+        throw new Error(`工作表数据验证 ${rangeRef(rule.range)} 存在重叠且使用相对或复杂公式，请调整范围后重试。`)
+      }
+      result.push(range === rule.range ? rule : { ...rule, range })
+    }
+  }
+  return result
 }
 
 /**

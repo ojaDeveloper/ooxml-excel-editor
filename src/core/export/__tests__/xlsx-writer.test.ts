@@ -7,6 +7,7 @@ import { parsePageSetup } from '../../parser/exceljs-adapter'
 import { parseWorkbook } from '../../parser/index'
 import type { CellStyle, SheetModel, WorkbookModel } from '../../model/types'
 import { cellKey } from '../../model/types'
+import { findValidationRuleAt, validateCellValue } from '../../edit/data-validation'
 
 function loadSample(): ArrayBuffer {
   const buf = readFileSync(join(__dirname, '..', '..', '..', '..', 'public', 'sample.xlsx'))
@@ -203,6 +204,36 @@ describe('xlsx-writer 往返(从模型重建 → 重解析,值/样式/合并/几
 })
 
 describe('xlsx-writer overlay 高保真(重载原件叠加;F3)', () => {
+  it.each(['rebuild', 'overlay'] as const)('keeps validation priority at each cell after %s round trip', async fidelity => {
+    const original = new ExcelJS.Workbook()
+    original.addWorksheet('Rules').getCell('A1').value = 3
+    const sourceBuffer = await original.xlsx.writeBuffer()
+    const model = await parseWorkbook(sourceBuffer)
+    model.sheets[0].dataValidationRules = [
+      { range: { top: 1, left: 1, bottom: 3, right: 1 }, type: 'whole', operator: 'between', formulae: [1, 10], allowBlank: false },
+      { range: { top: 0, left: 0, bottom: 1048575, right: 2 }, type: 'list', formulae: ['"Opt"'], allowBlank: false },
+    ]
+    const file = await workbookToXlsxBlob(model, { fidelity, sourceBuffer })
+    const reopened = await parseWorkbook(await file.arrayBuffer())
+    const sheet = reopened.sheets[0]
+    expect(findValidationRuleAt(sheet, 1, 1)?.type).toBe('whole')
+    expect(validateCellValue(findValidationRuleAt(sheet, 2, 1)!, 4)).toBe(null)
+    expect(findValidationRuleAt(sheet, 0, 1)?.type).toBe('list')
+    expect(findValidationRuleAt(sheet, 2, 0)?.type).toBe('list')
+    expect(findValidationRuleAt(sheet, 2, 2)?.type).toBe('list')
+    expect(findValidationRuleAt(sheet, 1048575, 1)?.type).toBe('list')
+    expect(sheet.dataValidationRules).toHaveLength(5)
+  })
+
+  it('rejects an export that would silently rebase an overlapping relative rule', async () => {
+    const model = workbook()
+    model.sheets[0].dataValidationRules = [
+      { range: { top: 0, left: 0, bottom: 0, right: 0 }, type: 'list', formulae: ['"Allow"'], allowBlank: true },
+      { range: { top: 0, left: 0, bottom: 2, right: 0 }, type: 'custom', formulae: ['B1>0'], allowBlank: false },
+    ]
+    await expect(workbookToXlsxBlob(model)).rejects.toThrow('A1:A3')
+  })
+
   it('keeps data with its worksheet name when sheets are reordered or removed', async () => {
     const original = new ExcelJS.Workbook()
     for (const [name, value] of [['North', 'north'], ['Archived', 'excluded'], ['South', 'south']]) {
