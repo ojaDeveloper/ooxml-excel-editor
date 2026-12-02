@@ -46,6 +46,23 @@ function setup(readOnly: Set<string> = new Set(), editingEnabled = true, engine:
 }
 
 describe('EditController(命令式编辑 + 前后快照事件 + undo/redo)', () => {
+  it('undoes a values-only rich paste without cloning unrelated cells', () => {
+    const { sheet, ec } = setup()
+    ec.editCell(0, 0, 'before')
+    ec.editCell(10, 10, 'unrelated')
+    const unrelated = sheet.cells.get(cellKey(10, 10))
+    expect(ec.pasteRich({ row: 0, col: 0 }, {
+      values: [['after']], styles: [], merges: [], images: [], rowHeights: [], colWidths: [],
+    })).toBe(true)
+    expect(sheet.cells.get(cellKey(0, 0))?.raw).toBe('after')
+    ec.undo()
+    expect(sheet.cells.get(cellKey(0, 0))?.raw).toBe('before')
+    expect(sheet.cells.get(cellKey(10, 10))).toBe(unrelated)
+    ec.redo()
+    expect(sheet.cells.get(cellKey(0, 0))?.raw).toBe('after')
+    expect(sheet.cells.get(cellKey(10, 10))).toBe(unrelated)
+  })
+
   it('validates against current cells in a cross-sheet list rather than imported options', () => {
     const { sheet, workbook, ec } = setup()
     const source = jsonToWorkbook([['New choice'], ['Another choice']]).sheets[0]

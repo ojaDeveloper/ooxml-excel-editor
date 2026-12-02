@@ -399,11 +399,30 @@ export class EditController {
     if (!sheet || !wb) return false
     const { values, styles, merges, images } = parsed
     if (!values.length && !styles.length && !merges.length && !images.length) return false
+    const b = behaviorOverride ? resolvePasteBehavior({ ...this.pasteBehavior, ...behaviorOverride }) : this.pasteBehavior
+    const rectBottom = start.row + Math.max(0, values.length - 1)
+    const rectRight = start.col + Math.max(0, values.reduce((w, v) => Math.max(w, v.length), 0) - 1)
+    const hasLayout = ((b.cellStyle !== 'skip' || b.fill !== 'skip') && styles.length) ||
+      (b.sourceMerges === 'apply' && merges.length) || (b.images === 'apply' && images.length) ||
+      (b.rowHeight === 'source' && parsed.rowHeights.some(h => h > 0)) ||
+      (shouldApplyColWidth(b, start.row) && parsed.colWidths.some(w => w > 0)) ||
+      (b.targetMerges === 'clear' && sheet.merges.some(m => this._mergeOverlaps(m, start.row, start.col, rectBottom, rectRight)))
+    if (!hasLayout) {
+      const cells: { row: number; col: number; value: CellValue }[] = []
+      const denied: CellPos[] = []
+      values.forEach((line, r) => line.forEach((value, c) => {
+        const row = start.row + r, col = start.col + c
+        if (this.host.isEditable(row, col)) cells.push({ row, col, value })
+        else if (value != null) denied.push({ row, col })
+      }))
+      const applied = this.setCellsBatch(cells)
+      this._emitPasteDenied(denied)
+      return applied || (cells.length === 0 && denied.length > 0)
+    }
     if (sheet.dataValidationRules?.length) {
       const cells = this.collectEditable({ top: start.row, left: start.col }, values)
       if (!this.validateWrites(cells)) return false
     }
-    const b = behaviorOverride ? resolvePasteBehavior({ ...this.pasteBehavior, ...behaviorOverride }) : this.pasteBehavior
     this.ensureBaseline()
     const d = this.host.getDate1904()
     const snap = cloneWorkbook(wb)
@@ -431,9 +450,6 @@ export class EditController {
     }
     const before = affected.map((p) => buildCellSnapshot(sheet, p.row, p.col, d))
 
-    // 粘贴区矩形(用于清目标原有合并)
-    const rectBottom = start.row + Math.max(0, values.length - 1)
-    const rectRight = start.col + Math.max(0, values.reduce((w, v) => Math.max(w, v.length), 0) - 1)
     const denied: Array<{ row: number; col: number }> = []
 
     // 目标原有合并(落在粘贴区内的)→ 按配置清掉(否则旧合并吞列致数据错位)
