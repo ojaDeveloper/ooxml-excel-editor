@@ -154,6 +154,7 @@ export class EditController {
   private warming = false
   /** 计算模式(公式选项卡「计算选项」):auto=编辑即级联重算;manual=编辑不重算,待「重算工作簿/工作表」。 */
   private calcMode: 'auto' | 'manual' = 'auto'
+  private pendingPasteRecalc: WorkbookModel | null = null
   // 粘贴行为(默认覆盖式 1:1;经 setPasteBehavior / :paste-behavior prop 改;右键选择性粘贴逐次覆盖)
   private pasteBehavior: PasteBehavior = DEFAULT_PASTE_BEHAVIOR
 
@@ -187,6 +188,9 @@ export class EditController {
         this.engine?.destroy()
         this.engine = eng
         this.engineFor = wb
+        if (this.pendingPasteRecalc === wb && this.calcMode === 'auto' && this.engineReady()) {
+          this.writeRecalculatedWorkbook(wb, eng)
+        }
       } catch (e) {
         console.warn('[ooxml-preview] 公式引擎初始化失败(重算已跳过):', e)
       } finally {
@@ -219,6 +223,7 @@ export class EditController {
   }
   setCalcMode(mode: 'auto' | 'manual'): void {
     this.calcMode = mode
+    if (mode === 'auto' && this.pendingPasteRecalc && this.pendingPasteRecalc === this.host.getWorkbook()) this.recalcAll()
   }
 
   /**
@@ -228,14 +233,21 @@ export class EditController {
   recalcAll(onlySheet?: number): boolean {
     if (!this.engineReady()) return false
     const wb = this.host.getWorkbook()!
+    const engine = this.engine!
+    engine.setSheets(wb) // 全量重灌 + 求值(含跨表)
+    this.writeRecalculatedWorkbook(wb, engine, onlySheet)
+    return true
+  }
+
+  private writeRecalculatedWorkbook(wb: WorkbookModel, engine: FormulaEngine, onlySheet?: number): void {
+    if (onlySheet == null && this.pendingPasteRecalc === wb) this.pendingPasteRecalc = null
     const d = this.host.getDate1904()
-    this.engine!.setSheets(wb) // 全量重灌 + 求值(含跨表)
     for (let si = 0; si < wb.sheets.length; si++) {
       if (onlySheet != null && si !== onlySheet) continue
       const sheet = wb.sheets[si]
       for (const cell of sheet.cells.values()) {
         if (cell.type !== 'formula') continue
-        const v = this.engine!.getValue(si, cell.row, cell.col)
+        const v = engine.getValue(si, cell.row, cell.col)
         if (cell.raw === v) continue
         const before = si === this.host.getActiveSheetIndex() ? buildCellSnapshot(sheet, cell.row, cell.col, d) : null
         cell.raw = v as never
@@ -243,7 +255,6 @@ export class EditController {
       }
     }
     this.host.onModelChange()
-    return true
   }
   /** 只重算当前活动表(「计算工作表」)。 */
   recalcActiveSheet(): boolean {
@@ -448,9 +459,24 @@ export class EditController {
       const col = start.col + s.col
       if (this.host.isEditable(row, col)) mark(row, col)
     }
-    const before = affected.map((p) => buildCellSnapshot(sheet, p.row, p.col, d))
-
     const denied: Array<{ row: number; col: number }> = []
+    const sourceMerges: MergeRange[] = []
+    if (b.sourceMerges === 'apply') for (const m of merges) {
+      const range = { top: start.row + m.top, left: start.col + m.left, bottom: start.row + m.bottom, right: start.col + m.right }
+      if (range.top === range.bottom && range.left === range.right) continue
+      if (!_rangeAllEditableViaHost(this.host, range)) {
+        denied.push(..._collectDeniedInRangeViaHost(this.host, range))
+        continue
+      }
+      sourceMerges.push(range)
+      for (const { row, col } of affectedOf({ kind: 'merge-cells', range })) mark(row, col)
+    }
+    if (b.images === 'apply') for (const im of images) {
+      const row = start.row + im.row
+      const col = start.col + im.col
+      if (this.host.isEditable(row, col)) mark(row, col)
+    }
+    const before = affected.map((p) => buildCellSnapshot(sheet, p.row, p.col, d))
 
     // 目标原有合并(落在粘贴区内的)→ 按配置清掉(否则旧合并吞列致数据错位)
     if (b.targetMerges === 'clear') {
@@ -481,18 +507,7 @@ export class EditController {
         else setCellModel(sheet, { row, col, type: 'empty', raw: null, styleId })
       }
     }
-    if (b.sourceMerges === 'apply') {
-      for (const m of merges) {
-        const range = { top: start.row + m.top, left: start.col + m.left, bottom: start.row + m.bottom, right: start.col + m.right }
-        if (range.top === range.bottom && range.left === range.right) continue
-        // 合并区域内任一格只读 → 跳过这块 + 收集 denied
-        if (!_rangeAllEditableViaHost(this.host, range)) {
-          denied.push(..._collectDeniedInRangeViaHost(this.host, range))
-          continue
-        }
-        applyCommand(sheet, { kind: 'merge-cells', range })
-      }
-    }
+    for (const range of sourceMerges) applyCommand(sheet, { kind: 'merge-cells', range })
     if (b.images === 'apply') {
       for (const im of images) {
         const row = start.row + im.row
@@ -510,17 +525,7 @@ export class EditController {
     // 列宽:整列共享 → 默认 firstRowOnly(仅 start.row===0 搬源,避免粘到中间改上方表头);可配 source 总搬 / keep 不搬
     if (shouldApplyColWidth(b, start.row)) parsed.colWidths.forEach((w, i) => { if (w > 0) restoreDimension(sheet, 'col', start.col + i, { width: w, hidden: false }) })
 
-    this.pushUndo({ kind: 'restore-wb', snapshot: snap }) // 整体单次撤销
-    this.markDirty()
-    this.host.onModelChange()
-    this.host.rebuildOverlays() // 图片增删 → 重建叠加层
-    if (this.host.isRecalcEnabled()) this.refreshEngine()
-    affected.forEach((p, i) =>
-      this.host.emit('cell-change', { before: before[i], after: buildCellSnapshot(sheet, p.row, p.col, d), source: 'api' } satisfies CellChangePayload),
-    )
-    // 值 / 样式 / 合并 / 图片粘贴撞只读 → 整次结束发一次 permission-denied(去重),不静默
-    this._emitPasteDenied(denied)
-    return true
+    return this.finishRichPaste(wb, sheet, snap, before, denied, d)
   }
 
   /** 去重后发一次 paste 的 permission-denied(没只读格则不发)。 */
@@ -634,14 +639,21 @@ export class EditController {
     if (b.rowHeight === 'source') for (const dim of snap.rowHeights) restoreDimension(sheet, 'row', start.row + dim.i, { height: dim.height ?? sheet.defaultRowHeight, hidden: !!dim.hidden, customHeight: !!dim.custom })
     if (shouldApplyColWidth(b, start.row)) for (const dim of snap.colWidths) restoreDimension(sheet, 'col', start.col + dim.i, { width: dim.width ?? sheet.defaultColWidth, hidden: !!dim.hidden })
 
-    this.pushUndo({ kind: 'restore-wb', snapshot: snapWb }) // 整体单次撤销
+    return this.finishRichPaste(wb, sheet, snapWb, before, denied, d)
+  }
+
+  private finishRichPaste(wb: WorkbookModel, sheet: SheetModel, snapshot: WorkbookModel, before: CellSnapshot[], denied: CellPos[], d: boolean): boolean {
+    let dependents: CellSnapshot[] = []
+    if (before.length && this.host.isRecalcEnabled()) {
+      if (this.calcMode === 'auto' && this.engineReady()) dependents = this.recalculateAffected(sheet, before, d)
+      else this.pendingPasteRecalc = wb
+    }
+    this.pushUndo({ kind: 'restore-wb', snapshot }) // 整体单次撤销
     this.markDirty()
     this.host.onModelChange()
     this.host.rebuildOverlays() // 图片增删 → 重建叠加层
-    if (this.host.isRecalcEnabled()) this.refreshEngine()
-    affected.forEach((p, i) =>
-      this.host.emit('cell-change', { before: before[i], after: buildCellSnapshot(sheet, p.row, p.col, d), source: 'api' } satisfies CellChangePayload),
-    )
+    this.emitCellChanges(sheet, before, d, 'api')
+    this.emitCellChanges(sheet, dependents, d, 'api')
     this._emitPasteDenied(denied)
     return true
   }
@@ -1258,6 +1270,7 @@ export class EditController {
   resetDirtyBaseline(): void {
     this.baseline = null
     this.baselineFor = null
+    this.pendingPasteRecalc = null
     this.priorSessionDirty = false
     this.undoStack = []
     this.redoStack = []
@@ -1269,6 +1282,7 @@ export class EditController {
     if (!wb || !this.baseline) return false
     this.host.beforeStructureChange?.()
     restoreWorkbookInto(wb, this.baseline)
+    this.pendingPasteRecalc = null
     this.undoStack = []
     this.redoStack = []
     this.priorSessionDirty = false
@@ -1318,6 +1332,23 @@ export class EditController {
   /** 公开版 markDirty: 给 controller 的批量 autoFit 用. 一般业务不要直调. */
   markDirtyExternal(): void {
     this.markDirty()
+  }
+
+  /** Sync pasted/edited cells and write formula results before the model is redrawn. */
+  private recalculateAffected(sheet: SheetModel, cells: CellPos[], date1904: boolean): CellSnapshot[] {
+    const wb = this.host.getWorkbook()!
+    const si = this.host.getActiveSheetIndex()
+    const dirty = collectDirty(this.engine!, wb, si, cells)
+    const before = dependentsOnSheet(dirty, si, cells).map(({ row, col }) => buildCellSnapshot(sheet, row, col, date1904))
+    writeDirty(wb, dirty)
+    return before
+  }
+
+  private emitCellChanges(sheet: SheetModel, snapshots: CellSnapshot[], date1904: boolean, source: EditSource): void {
+    for (const before of snapshots) {
+      const after = buildCellSnapshot(sheet, before.row, before.col, date1904)
+      this.host.emit('cell-change', { before, after, source } satisfies CellChangePayload)
+    }
   }
 
   /** 应用一条命令:建前快照 → apply → 重绘 → 发事件(cell 族 cell-change / dim 族 dim-change)。返回逆命令。 */
@@ -1415,26 +1446,13 @@ export class EditController {
     // 公式重算(开启 + 引擎就绪):同步进引擎 → 拿级联脏格 → 写回计算值。
     // 依赖格(非直接编辑)在写回前拍前态,写回后拍后态,逐格发 cell-change。
     // set-style 不改内容(只改 styleId)→ 跳过重算,省引擎往返。
-    let deps: CellPos[] = []
-    let depBefore: CellSnapshot[] = []
-    if (cmd.kind !== 'set-style' && this.engineReady() && this.calcMode === 'auto') {
-      const wb = this.host.getWorkbook()!
-      const si = this.host.getActiveSheetIndex()
-      const dirty = collectDirty(this.engine!, wb, si, affected)
-      deps = dependentsOnSheet(dirty, si, affected)
-      depBefore = deps.map((p) => buildCellSnapshot(sheet, p.row, p.col, d))
-      writeDirty(wb, dirty) // 写回(含编辑的公式格自身 + 依赖格)
-    }
+    const depBefore = cmd.kind !== 'set-style' && this.engineReady() && this.calcMode === 'auto'
+      ? this.recalculateAffected(sheet, affected, d)
+      : []
 
     this.host.onModelChange()
-    affected.forEach((p, i) => {
-      const after = buildCellSnapshot(sheet, p.row, p.col, d)
-      this.host.emit('cell-change', { before: before[i], after, source } satisfies CellChangePayload)
-    })
-    deps.forEach((p, i) => {
-      const after = buildCellSnapshot(sheet, p.row, p.col, d)
-      this.host.emit('cell-change', { before: depBefore[i], after, source } satisfies CellChangePayload)
-    })
+    this.emitCellChanges(sheet, before, d, source)
+    this.emitCellChanges(sheet, depBefore, d, source)
     return inverse
   }
 }

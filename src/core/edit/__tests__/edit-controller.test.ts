@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { EditController, type EditControllerHost } from '../edit-controller'
 import type { CellStyle, SheetModel, WorkbookModel } from '../../model/types'
 import type { CellValue } from '../../model/data-access'
 import type { FormulaEngine } from '../../formula/engine'
+import { BuiltinFormulaEngine } from '../../formula/builtin'
 import { cellKey } from '../../model/types'
 import { jsonToWorkbook } from '../../loader-json'
 import { setCellValue } from '../../model/mutations'
@@ -46,6 +47,91 @@ function setup(readOnly: Set<string> = new Set(), editingEnabled = true, engine:
 }
 
 describe('EditController(命令式编辑 + 前后快照事件 + undo/redo)', () => {
+  it('runs rich paste dependents before emitting the completed edit, without rebuilding the engine', async () => {
+    const engine = new BuiltinFormulaEngine()
+    const { ec, sheet, events } = setup(new Set(), true, engine)
+    setCellValue(sheet, 0, 0, 2)
+    setCellValue(sheet, 0, 1, '=A1*2')
+    sheet.cells.get(cellKey(0, 1))!.raw = 4
+    await ec.warmEngine()
+    const rebuild = vi.spyOn(engine, 'setSheets')
+
+    expect(ec.pasteRich({ row: 0, col: 0 }, {
+      values: [[6]], styles: [{ row: 0, col: 0, patch: { font: { bold: true } } }],
+      merges: [], images: [], rowHeights: [], colWidths: [],
+    })).toBe(true)
+    expect(sheet.cells.get(cellKey(0, 1))?.raw).toBe(12)
+    expect(rebuild).not.toHaveBeenCalled()
+    expect(events.find(e => e.event === 'cell-change' && e.payload.after.col === 1)?.payload).toMatchObject({
+      before: { raw: 4 }, after: { raw: 12 }, source: 'api',
+    })
+  })
+
+  it('uses the final result when an internal paste replaces both a predecessor and a formula', async () => {
+    const engine = new BuiltinFormulaEngine()
+    const { ec, sheet } = setup(new Set(), true, engine)
+    setCellValue(sheet, 0, 0, 2)
+    setCellValue(sheet, 0, 1, '=A1*2')
+    setCellValue(sheet, 0, 2, '=B1+1')
+    sheet.cells.get(cellKey(0, 1))!.raw = 4
+    sheet.cells.get(cellKey(0, 2))!.raw = 5
+    await ec.warmEngine()
+
+    expect(ec.pasteSnapshot({ row: 0, col: 0 }, {
+      v: 1, rows: 1, cols: 2,
+      cells: [
+        { r: 0, c: 0, type: 'number', raw: 6, style: styleA },
+        { r: 0, c: 1, type: 'formula', formula: '=D1', raw: 23, style: styleA },
+      ],
+      merges: [], images: [], cellImages: [], rowHeights: [], colWidths: [],
+    })).toBe(true)
+    expect(sheet.cells.get(cellKey(0, 1))?.raw).toBeNull()
+    expect(sheet.cells.get(cellKey(0, 2))?.raw).toBe(1)
+  })
+
+  it.each(['auto', 'manual'] as const)('handles a rich paste before the formula engine is ready in %s mode', async mode => {
+    const engine = new BuiltinFormulaEngine()
+    const { ec, sheet } = setup(new Set(), true, engine)
+    setCellValue(sheet, 0, 0, 2)
+    setCellValue(sheet, 0, 1, '=A1*2')
+    sheet.cells.get(cellKey(0, 1))!.raw = 4
+    ec.setCalcMode(mode)
+    const warming = ec.warmEngine()
+    ec.pasteRich({ row: 0, col: 0 }, {
+      values: [[6]], styles: [{ row: 0, col: 0, patch: { font: { bold: true } } }],
+      merges: [], images: [], rowHeights: [], colWidths: [],
+    })
+    expect(sheet.cells.get(cellKey(0, 1))?.raw).toBe(4)
+    await warming
+    expect(ec.isRecalcReady()).toBe(true)
+    expect(sheet.cells.get(cellKey(0, 1))?.raw).toBe(mode === 'auto' ? 12 : 4)
+    if (mode === 'manual') {
+      ec.setCalcMode('auto')
+      expect(sheet.cells.get(cellKey(0, 1))?.raw).toBe(12)
+    }
+  })
+
+  it('does not call the ready formula engine during manual rich paste', async () => {
+    const engine = new BuiltinFormulaEngine()
+    const { ec, sheet } = setup(new Set(), true, engine)
+    setCellValue(sheet, 0, 0, 2)
+    setCellValue(sheet, 0, 1, '=A1*2')
+    sheet.cells.get(cellKey(0, 1))!.raw = 4
+    await ec.warmEngine()
+    const rebuild = vi.spyOn(engine, 'setSheets')
+    const update = vi.spyOn(engine, 'setCell')
+    ec.setCalcMode('manual')
+    ec.pasteRich({ row: 0, col: 0 }, {
+      values: [[6]], styles: [{ row: 0, col: 0, patch: { font: { bold: true } } }],
+      merges: [], images: [], rowHeights: [], colWidths: [],
+    })
+    expect(rebuild).not.toHaveBeenCalled()
+    expect(update).not.toHaveBeenCalled()
+    expect(sheet.cells.get(cellKey(0, 1))?.raw).toBe(4)
+    expect(ec.recalcAll()).toBe(true)
+    expect(sheet.cells.get(cellKey(0, 1))?.raw).toBe(12)
+  })
+
   it('undoes a values-only rich paste without cloning unrelated cells', () => {
     const { sheet, ec } = setup()
     ec.editCell(0, 0, 'before')

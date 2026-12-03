@@ -29,6 +29,12 @@ export function collectDirty(
       dirty.set(`${dc.sheet}:${dc.row}:${dc.col}`, dc)
     }
   }
+  // A replacing formula may compute to null without emitting a delta for itself.
+  // Read its final value after the whole edit, not an earlier dependency result.
+  for (const { row, col } of editedCells) {
+    if (sheetModel?.cells.get(cellKey(row, col))?.type !== 'formula') continue
+    dirty.set(`${activeSheet}:${row}:${col}`, { sheet: activeSheet, row, col, value: engine.getValue(activeSheet, row, col) })
+  }
   return [...dirty.values()]
 }
 
